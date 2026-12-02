@@ -54,7 +54,7 @@ if __name__ == "__main__":
     node2.set_seed(1)
 
     cc0 = sq.ClassicalChannel("cc0", tl, 1e3, 1e9)  # Classical channels in sequence are one-way only
-    cc1 = sq.ClassicalChannel("cc1", tl, 1e3, 1e9)  # so we need a second channel for the reverse direction
+    cc1 = sq.ClassicalChannel("cc1", tl, 1e3, 1e9)  # So we need a second channel for the reverse direction
     cc0.set_ends(node1, node2.name)
     cc1.set_ends(node2, node1.name)
 
