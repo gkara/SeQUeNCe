@@ -73,8 +73,8 @@ class BBPSSW_BDS(PurificationProtocol):
            to simulate a correct success probability we require p^2 + (1-p)^2 = q,
            where q is the real success probability of purification.
            As we have proved that the success probability is above 1/2 (for both states with fidelity >= 1/2),
-           both solutions to the equation, i.e. p = (1 \pm \sqrt{2q-1})/2, are valid (between 0 and 1);
-           We choose p = (1 + \sqrt{2q-1})/2
+           both solutions to the equation, i.e. p = (1 \\pm \\sqrt{2q-1})/2, are valid (between 0 and 1);
+           We choose p = (1 + \\sqrt{2q-1})/2
 
         Side Effects:
             May update parameters of kept memory.
