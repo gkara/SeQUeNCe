@@ -18,7 +18,7 @@ class Store(object):
         self.timeline.schedule(event)
 
 
-tl = sq.Timeline(60)
+tl = sq.Timeline(60) # simulate system for 60 hours
 tl.show_progress = False
 store = Store(tl)
 print(tl.now())
@@ -28,4 +28,16 @@ event = sq.Event(7, process)
 tl.schedule(event)
 
 tl.run()
-print(store.opening)
+
+#print(store.opening)
+for t in [15, 32, 52]:
+    tl = sq.Timeline(t)
+    store = Store(tl)
+    print(tl.now())
+    
+    process = sq.Process(store, 'open', [])
+    event = sq.Event(7, process)
+    tl.schedule(event)
+    
+    tl.run()
+    print(store.opening)

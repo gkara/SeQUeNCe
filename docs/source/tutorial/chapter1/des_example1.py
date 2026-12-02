@@ -47,7 +47,7 @@ print(tl.time, store.opening)
 # what if we swap the order of scheduling two events
 
 tl.time = 0
-tl.schedule(open_event)
 tl.schedule(close_event)
+tl.schedule(open_event)
 tl.run()
 print(tl.time, store.opening)
