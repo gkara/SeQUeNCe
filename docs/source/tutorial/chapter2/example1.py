@@ -21,7 +21,7 @@ class Sender:
         self.memory = owner.components[memory_name]
 
     def start(self, period):
-        process1 = sq.Process(self.memory, "update_state", [[complex(math.sqrt(1/2)), complex(math.sqrt(1/2))]])
+        process1 = sq.Process(self.memory, "update_state", [[complex(math.sqrt(1/2)), complex(math.sqrt(1/2))]])  # prepare qubit in |+> state
         process2 = sq.Process(self.memory, "excite", ["node2"])
         for i in range(NUM_TRIALS):
             event1 = sq.Event(i * period, process1)
@@ -87,5 +87,13 @@ if __name__ == "__main__":
     node1.sender.start(period)
 
     tl.run()
+
+    # memories = node1.get_components_by_type(sq.Memory)
+    # memory = memories[0]
+    # memory.update_state([complex(0), complex(1)])
+    # process = sq.Process(memory, "excite", ["node2"])
+    # event = sq.Event(0, process)
+    # tl.schedule(event)
+    # print("detection count: {}".format(node2.counter.count))
 
     print("percent measured: {}%".format(100 * node2.counter.count / NUM_TRIALS))
