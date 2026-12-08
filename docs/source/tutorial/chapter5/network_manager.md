@@ -228,15 +228,17 @@ The node endpoints are specified by name as `node1` and `node2`, and each commun
 
 Now, we can move to our script and begin building the experiment from our json file.
 The json file can be loaded with the construction function of `RouterNetTopo`.
-Note that we have the json file saved as `star_network.json` here.
+The JSON file is saved as `star_network.json` alongside the script; the script resolves it relative to its own location.
 The `RouterNetTopo` will also create a timeline with 2 seconds of simulation time.
 We use the function `get_timeline()` to get the timeline for the simulation.
 
 ```python
+from pathlib import Path
+
 import sequence as sq
 
 
-network_config = "star_network.json"
+network_config = str(Path(__file__).resolve().with_name("star_network.json"))
 network_topo = sq.RouterNetTopo(network_config)
 tl = network_topo.get_timeline()
 ```

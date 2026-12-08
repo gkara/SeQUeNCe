@@ -1,3 +1,5 @@
+from pathlib import Path
+
 import sequence as sq
 
 
@@ -40,7 +42,7 @@ def set_parameters(topology: sq.RouterNetTopo):
 
 
 if __name__ == "__main__":
-    network_config = "star_network.json"
+    network_config = str(Path(__file__).resolve().with_name("star_network.json"))
 
     network_topo = sq.RouterNetTopo(network_config)
     tl = network_topo.get_timeline()
@@ -59,6 +61,7 @@ if __name__ == "__main__":
             node2 = router
 
     nm = node1.network_manager
+    # now we can make requests of the network manager and start entanglement
     nm.request(end_node_name, start_time=1e12, end_time=10e12, memory_size=25, target_fidelity=0.9)
 
     tl.init()
@@ -71,3 +74,6 @@ if __name__ == "__main__":
                                              str(info.remote_node),
                                              str(info.fidelity),
                                              str(info.entangle_time * 1e-12)))
+
+    # all memories are entangled with the specified distant node, that they have fidelity above our specified threshold, 
+    # and that the entangled time is between 1 and 2 seconds
