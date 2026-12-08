@@ -1,4 +1,5 @@
 from __future__ import annotations
+from pathlib import Path
 import sequence as sq
 
 
@@ -15,11 +16,13 @@ class PeriodicApp(sq.App):
         nm.request(self.other, start_time=(now + 1e12), end_time=(now + PERIOD),
                    memory_size=self.memory_size,
                    target_fidelity=self.target_fidelity)
+        
         # schedule future start
         process = sq.Process(self, "start", [])
         event = sq.Event(now + PERIOD, process)
         self.node.timeline.schedule(event)
 
+    # called by the network manager when the reservation request has returned
     def get_reservation_result(self, reservation: 'sq.Reservation', result: bool):
         if result:
             print("Reservation approved at time", self.node.timeline.now() * 1e-12)
@@ -29,6 +32,7 @@ class PeriodicApp(sq.App):
     def get_other_reservation(self, reservation: 'sq.Reservation'):
         pass
 
+    # called by the resource manager when memory states are updated
     def get_memory(self, info: 'sq.MemoryInfo'):
         if info.state == "ENTANGLED" and info.remote_node == self.other:
             print("\t{} app received memory {} ENTANGLED at time {}".format(
@@ -70,7 +74,7 @@ if __name__ == "__main__":
 
     log_filename = 'log'
 
-    network_config = "star_network.json"
+    network_config = str(Path(__file__).resolve().with_name("star_network.json"))
     NUM_PERIODS = 5
     PERIOD = 2e12
 
