@@ -37,6 +37,14 @@ class RouterNode(sq.Node):
 ## flow 1
 
 # entanglement generation
+# Memory state can be:
+# "RAW" denotes a free memory that is not entangling with other memories.
+# "OCCUPIED" denotes a memory that is allocated to protocols or applications.
+# "ENTANGLED" denotes a free memory that is entangling with other memories. 
+
+# flow 1 args = {"index_lower": 0, "index_upper": 9}
+
+# names will be: Router 1 "r1" - Intermediate Measurement Node "m12" - Router 2 "r2"
 
 def eg_rule_condition(memory_info: 'sq.MemoryInfo', manager: 'sq.MemoryManager', args):
     index_upper = args["index_upper"]
@@ -61,7 +69,7 @@ def eg_req_func(protocols, args):
                 index_lower <= mem_arr.memories.index(protocol.memory) <= index_upper:
             return protocol
 
-
+# the action for router 2
 def eg_rule_action1(memories_info: list['sq.MemoryInfo'], args):
     mid_name = args["mid_name"]
     other_name = args["other_name"]
@@ -74,7 +82,7 @@ def eg_rule_action1(memories_info: list['sq.MemoryInfo'], args):
                 "index_lower": args["index_lower"]}
     return [protocol, [other_name], [eg_req_func], [req_args]]
 
-
+# action for router 1 (including sending a requirement to router 2)
 def eg_rule_action2(memories_info: list['sq.MemoryInfo'], args):
     mid_name = args["mid_name"]
     other_name = args["other_name"]
@@ -87,7 +95,6 @@ def eg_rule_action2(memories_info: list['sq.MemoryInfo'], args):
 ## flow 2
 
 # entanglement generation
-
 def add_eg_rules(index: int, path: list[RouterNode], middles: list[sq.BSMNode]):
     assert len(path) == len(middles) + 1
     node_names = [node.name for node in path]
@@ -346,7 +353,10 @@ if __name__ == "__main__":
 
     tl.init()
 
-    # load rules for flow 1
+    # Rules are created with a priority, rule action, rule condition, and arguments of action and condition, 
+    # while rules are installed with the load method of the resource manager.
+
+    # flow 1 involves r1, m12, and r2
     action_args = {"mid_name": "m12", "other_name": "r2", "node_name": "r1", "index_upper": 9, "index_lower": 0}
     condition_args = {"index_lower": 0, "index_upper": 9}
     rule1 = sq.Rule(10, eg_rule_action1, eg_rule_condition, action_args, condition_args)
