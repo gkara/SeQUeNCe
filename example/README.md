@@ -3,3 +3,4 @@
 - `qkd` folder contains code for quantum ket distribution
 - `quantum_transduction` folder contains code for paper "Simulation of Quantum Transduction Strategies for Quantum Networks", IEEE QCE 2025
 - `starlight` folder contains code for the original SeQUeNCe paper "SeQUeNCe: a customizable discrete-event simulator of quantum networks", Quantum Science and Technology, 2021
+- `QCE-2026-Tutorial` folder contains the tutorial workshop in conjunction with the IEEE International Conference on Quantum Computing and Engineering (QCE26): https://events.cels.anl.gov/event/940/
