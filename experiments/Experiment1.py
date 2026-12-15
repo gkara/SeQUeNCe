@@ -6,13 +6,12 @@
 # until the requested pair is delivered at the initiating node. Pairs are consumed
 # immediately, freeing their memories for the next attempt.
 
-# The experiment description does not specify hardware parameters. This model
-# uses Barrett-Kok generation, 0.2 dB/km fiber attenuation, and SeQUeNCe's
-# default memory and detector parameters: memory fidelity 0.85, efficiency 1,
-# frequency 80 MHz, infinite coherence time; detector efficiency 0.9, no dark
-# counts, count rate 25 MHz, and 150 ps resolution. Classical and quantum
-# signals travel at the SeQUeNCe default speed of 2e8 m/s. A 1 ms setup period
-# before the reservation is excluded from the recorded generation time.
+# This model uses Barrett-Kok generation, 0.2 dB/km fiber attenuation, a
+# 1 GHz repetition rate, and a fiber speed of 2e5 km/s. Other hardware uses
+# SeQUeNCe defaults: memory fidelity 0.85, efficiency 1, infinite coherence
+# time; detector efficiency 0.9, no dark counts, count rate 25 MHz, and
+# 150 ps resolution. Detector dead time and protocol delays can limit the
+# actual attempt rate. A 1 ms setup period is excluded from the recorded time.
 
 
 import csv
@@ -25,7 +24,6 @@ from sequence.constants import (
     KET_VECTOR_FORMALISM,
     MILLISECOND,
     SECOND,
-    SPEED_OF_LIGHT,
 )
 from sequence.entanglement_management.generation import (
     EntanglementGenerationA,
@@ -38,6 +36,8 @@ from sequence.topology.router_net_topo import RouterNetTopo
 MEMORY_COUNTS = (1, 2, 4, 8, 16)
 LINK_LENGTH_M = 20_000
 ATTENUATION_DB_PER_M = 0.0002
+REPETITION_RATE_HZ = 1e9
+FIBER_SPEED_M_PER_PS = 2e8 / SECOND
 START_TIME = MILLISECOND
 TARGET_FIDELITY = 0.8
 
@@ -68,6 +68,12 @@ def run_experiment(memory_count: int, target_pairs: int = 1000,
         raise ValueError("memory_count, target_pairs, and max_seconds must be positive")
 
     # These settings are global in SeQUeNCe; restore them after the run.
+    # EntanglementGenerationA runs at each end node, Alice and Bob. It manages a local memory, 
+    # coordinates photon emission with the other node, and processes measurement results.
+    # EntanglementGenerationB runs at the midpoint BSM node. It receives detection results 
+    # from the Bell-state measurement hardware and sends them to both endpoints.
+    # QuantumManager.get_active_formalism() returns the name of the currently selected quantum-state representation, such as "ket_vector".
+    # We set BARRET_KOK for both A and B so the endpoints and midpoint use matching Barrett–Kok implementations.
     previous_formalism = QuantumManager.get_active_formalism()
     previous_a = EntanglementGenerationA.get_global_type()
     previous_b = EntanglementGenerationB.get_global_type()
@@ -84,15 +90,17 @@ def run_experiment(memory_count: int, target_pairs: int = 1000,
 def _run_experiment(memory_count: int, target_pairs: int, max_seconds: float, seed: int) -> float:
     # SeQUeNCe uses picoseconds for simulation time and meters for distance.
     end_time = START_TIME + int(max_seconds * SECOND)
-    router_delay = round(LINK_LENGTH_M / SPEED_OF_LIGHT)
+    router_delay = round(LINK_LENGTH_M / FIBER_SPEED_M_PER_PS)
     # The meet-in-the-middle connection creates the BSM node halfway between
     # Alice and Bob, with a 10 km quantum channel to each node.
     config = {
         "stop_time": end_time,
         "formalism": KET_VECTOR_FORMALISM,
+        # Memory frequency limits the excitation rate of each memory.
+        "templates": {"router": {"MemoryArray": {"frequency": REPETITION_RATE_HZ}}},
         "nodes": [
-            {"name": "alice", "type": "QuantumRouter", "memo_size": memory_count, "seed": seed},
-            {"name": "bob", "type": "QuantumRouter", "memo_size": memory_count, "seed": seed + 1},
+            {"name": "alice", "type": "QuantumRouter", "memo_size": memory_count, "seed": seed, "template": "router"},
+            {"name": "bob", "type": "QuantumRouter", "memo_size": memory_count, "seed": seed + 1, "template": "router"},
         ],
         "qconnections": [{
             "node1": "alice", "node2": "bob", "type": "meet_in_the_middle",
@@ -104,10 +112,22 @@ def _run_experiment(memory_count: int, target_pairs: int, max_seconds: float, se
         }],
     }
     topology = RouterNetTopo(config)
+    # The channel has its own transmission-rate limit, separate from memory.
+    # Configure it before timeline.init() computes propagation delays.
+    for channel in topology.get_qchannels():
+        channel.frequency = REPETITION_RATE_HZ
+        channel.light_speed = FIBER_SPEED_M_PER_PS
     timeline = topology.get_timeline()
     routers = {node.name: node for node in topology.get_nodes_by_type(RouterNetTopo.QUANTUM_ROUTER)}
+    # This builds a dictionary like: {
+    # "alice": <Alice's QuantumRouter>,
+    # "bob": <Bob's QuantumRouter>,
+    # }
+
+    # This creates a CountingRequestApp on Alice’s router. Alice initiates the request and counts qualifying delivered pairs.
     alice = CountingRequestApp(routers["alice"], target_pairs)
     # Bob must also consume delivered pairs so both memories can be reused.
+    # Bob’s RequestApp handles his side of the reservation and releases his memory after a qualifying pair is delivered.
     RequestApp(routers["bob"])
 
     # The reservation starts after setup, then generates pairs until stopped.
@@ -170,10 +190,6 @@ def main() -> None:
 
 if __name__ == "__main__":
     main()
-
-
-# For 1,000 pairs, simulated times for 1, 2, 4, 8, and 16 memories per 
-# node were 3.382, 1.715, 0.930, 0.486, and 0.275 seconds, respectively.
 
 
 # In quantum networking, a Symmetric MIM (Memory-Interference-Memory) Link is a link-level entanglement generation architecture where two
