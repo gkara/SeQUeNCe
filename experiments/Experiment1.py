@@ -172,3 +172,22 @@ if __name__ == "__main__":
     main()
 
 
+# For 1,000 pairs, simulated times for 1, 2, 4, 8, and 16 memories per 
+# node were 3.382, 1.715, 0.930, 0.486, and 0.275 seconds, respectively.
+
+
+# In quantum networking, a Symmetric MIM (Memory-Interference-Memory) Link is a link-level entanglement generation architecture where two
+# quantum nodes containing quantum memories are connected via a Bell-state analyzer (BSA) placed equidistantly (in the exact middle) between them.
+# It is a standard benchmark topology used in quantum network research and open-source simulators like QuISP and SeQUeNCe 
+# to evaluate entanglement generation rates, classical signaling overhead, and hardware error models. How it works:
+
+# 1. Photon Emission. Both end nodes contain emissive quantum memories. Each node generates local memory-photon entanglement 
+# and emits a single photon into an optical fiber directed toward the center of the link.
+# 2. Midpoint Interference. Because the link is symmetric (e.g., a 20 km total link with the BSA placed 10 km from 
+# each node), photons emitted simultaneously arrive at the central BSA at the exact same time.
+# 3. Bell-State Measurement (BSM). The BSA performs an optical Bell-state measurement on the incoming photons to swap 
+# entanglement, projecting the two distant quantum memories into a shared Bell pair.
+# 4. Classical Heralding. While the photons are in flight, the corresponding quantum memories at both nodes remain locked. 
+# The BSA sends a classical message back to both nodes announcing whether the measurement succeeded or failed.
+# 	• On success. The nodes apply local Pauli corrections to finalize the entangled state.
+# 	• On failure. The nodes reset their memories and attempt the process again.
