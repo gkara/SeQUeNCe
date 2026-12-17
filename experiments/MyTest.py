@@ -1,6 +1,6 @@
-from datetime import datetime
+from enum import Enum
 
-from sequence.components.optical_channel import QuantumChannel
+from sequence.components.optical_channel import ClassicalChannel, QuantumChannel
 from sequence.components.photon import Photon
 from sequence.constants import KET0   # Computational basis state |0>
 from sequence.constants import KET1   # Computational basis state |1>
@@ -8,7 +8,30 @@ from sequence.kernel.event import Event
 from sequence.kernel.process import Process
 from sequence.kernel.quantum_utils import pretty_ket
 from sequence.kernel.timeline import Timeline
+from sequence.message import Message
 from sequence.topology.node import Node
+
+
+class MessageType(Enum):
+    ACK = "ack"
+
+class AckMessage(Message):
+    def __init__(self, photon_name: str):
+        super().__init__(MessageType.ACK, "A")
+        self.payload = photon_name
+
+
+class SenderNode(Node):
+    def __init__(self, name: str, timeline: Timeline) -> None:
+        super().__init__(name, timeline)
+        self.acknowledgments = []
+
+    def receive_message(self, src: str, msg: Message) -> None:
+        if msg.msg_type != MessageType.ACK:
+            raise ValueError(f"Unexpected message type: {msg.msg_type}")
+        if not self.acknowledgments:
+            print(f"{self.name} received an acknowledgment from {src} for {msg.payload}")
+        self.acknowledgments.append(msg.payload)
 
 
 class ReceiverNode(Node):
@@ -42,10 +65,11 @@ class ReceiverNode(Node):
             print(f"1st photon, Z-basis measurement after X: {final_result}")
         #print(f"{self.name} measured the qubit in the computational basis: {result}")
         self.measurement_results.append(result)
+        self.send_message(src, AckMessage(qubit.name))
 
 
 timeline = Timeline()
-node_a = Node("A", timeline)
+node_a = SenderNode("A", timeline)
 node_a.set_seed(2)  # Makes the channel-loss outcomes repeatable. Non-repeatable = datetime.now().microsecond
 node_b = ReceiverNode("B", timeline)
 node_b.set_seed(1)  # Makes the measurement sequence repeatable.
@@ -53,6 +77,10 @@ node_b.set_seed(1)  # Makes the measurement sequence repeatable.
 # 0.2 dB/km = 0.0002 dB/m; over 10 km, the per-photon arrival probability is 63.1%.
 channel = QuantumChannel("A_to_B", timeline, attenuation=0.0002, distance=10_000)
 channel.set_ends(node_a, node_b.name)
+
+classical_channel = ClassicalChannel("B_to_A", timeline, distance=10_000)
+classical_channel.set_ends(node_b, node_a.name)
+
 timeline.init()
 
 num_trials = 1000  # More trials give a more stable estimate of the arrival probability.
@@ -71,6 +99,7 @@ print(f"Measured 0: {node_b.measurement_results.count(0)} times")
 print(f"Measured 1: {node_b.measurement_results.count(1)} times")
 received = len(node_b.measurement_results)
 print(f"Sent: {num_trials}; received: {received}; lost: {num_trials - received}")
+print(f"Acknowledgments received by A: {len(node_a.acknowledgments)}")
 print(f"Channel loss: {channel.loss:.1%}")
 expected_transmission_rate = 1 - channel.loss # channel.loss is the probability that a photon is lost
 observed_transmission_rate = received / num_trials
