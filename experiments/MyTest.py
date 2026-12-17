@@ -14,8 +14,11 @@ class ReceiverNode(Node):
     def __init__(self, name: str, timeline: Timeline) -> None:
         super().__init__(name, timeline)
         self.measurement_results = []
+        self.send_times = {}
+        self.transit_delays = []
 
     def receive_qubit(self, src: str, qubit: Photon) -> None:
+        self.transit_delays.append(self.timeline.now() - self.send_times[qubit.name])
         #print(f"{self.name} received a qubit from {src}: {qubit.quantum_state.state}")
         result = Photon.measure((KET0, KET1), qubit, self.get_generator())  # Measure the qubit in the computational basis
         #print(f"{self.name} measured the qubit in the computational basis: {result}")
@@ -34,13 +37,14 @@ channel.set_ends(node_a, node_b.name)
 timeline.init()
 
 num_trials = 1000  # More trials give a more stable estimate of the arrival probability.
-trial_interval = 1_000_000  # 1 microsecond in picoseconds
 
 for trial in range(num_trials):
     # Each photon is a fresh |+> state, measured independently at B.
     qubit = Photon(f"qubit_{trial}", timeline, quantum_state=(2**-0.5, 2**-0.5))  # Τhe tuple contains the amplitudes for (|0>) and (|1>) states.
     send_process = Process(node_a, "send_qubit", [node_b.name, qubit])  # SeQUeNCe represents actions as processes that
-    timeline.schedule(Event(trial * trial_interval, send_process))      # can be scheduled in simulated time
+    send_time = node_a.schedule_qubit(node_b.name, timeline.now())
+    node_b.send_times[qubit.name] = send_time
+    timeline.schedule(Event(send_time, send_process))  # Schedule at the channel's next available time slot. Channel’s default frequency is 80 MHz.
 
 timeline.run()
 
@@ -53,6 +57,9 @@ expected_transmission_rate = 1 - channel.loss # channel.loss is the probability 
 observed_transmission_rate = received / num_trials
 print(f"Expected transmission rate: {expected_transmission_rate:.1%}")
 print(f"Observed transmission rate: {observed_transmission_rate:.1%}")
+observed_delay = node_b.transit_delays[0]     # The (arriving) photons all have the same 50 μs transit delay (distance / propagation speed)
+print(f"Observed one-way delay: {observed_delay / 1e12:.6f} seconds")
+print(f"Configured one-way delay: {channel.delay / 1e12:.6f} seconds")
 
 
 
