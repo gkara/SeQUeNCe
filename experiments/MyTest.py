@@ -32,6 +32,14 @@ class ReceiverNode(Node):
             print(f"1st photon, {qubit.name} after measurement: {state}")
             second_result = Photon.measure((KET0, KET1), qubit, self.get_generator())
             print(f"1st photon, second measurement in the same basis: {second_result}")
+            amplitude = 2**-0.5
+            x_basis = ((amplitude, amplitude), (amplitude, -amplitude))
+            x_result = Photon.measure(x_basis, qubit, self.get_generator())
+            print(f"1st photon, X-basis measurement: {x_result}")
+            state = pretty_ket(qubit.quantum_state.state).replace("\u27e9", ">")
+            print(f"1st photon, state after X-basis measurement: {state}")
+            final_result = Photon.measure((KET0, KET1), qubit, self.get_generator())
+            print(f"1st photon, Z-basis measurement after X: {final_result}")
         #print(f"{self.name} measured the qubit in the computational basis: {result}")
         self.measurement_results.append(result)
 
