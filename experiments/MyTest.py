@@ -6,6 +6,7 @@ from sequence.constants import KET0   # Computational basis state |0>
 from sequence.constants import KET1   # Computational basis state |1>
 from sequence.kernel.event import Event
 from sequence.kernel.process import Process
+from sequence.kernel.quantum_utils import pretty_ket
 from sequence.kernel.timeline import Timeline
 from sequence.topology.node import Node
 
@@ -19,8 +20,18 @@ class ReceiverNode(Node):
 
     def receive_qubit(self, src: str, qubit: Photon) -> None:
         self.transit_delays.append(self.timeline.now() - self.send_times[qubit.name])
+        first_photon = not self.measurement_results # This is true only for the first photon received.
+        if first_photon:
+            state = pretty_ket(qubit.quantum_state.state).replace("\u27e9", ">")  # replace ⟩ with >
+            print(f"1st photon, {qubit.name} before measurement: {state}")
         #print(f"{self.name} received a qubit from {src}: {qubit.quantum_state.state}")
         result = Photon.measure((KET0, KET1), qubit, self.get_generator())  # Measure the qubit in the computational basis
+        if first_photon:
+            print(f"1st photon, measurement result: {result}")
+            state = pretty_ket(qubit.quantum_state.state).replace("\u27e9", ">")
+            print(f"1st photon, {qubit.name} after measurement: {state}")
+            second_result = Photon.measure((KET0, KET1), qubit, self.get_generator())
+            print(f"1st photon, second measurement in the same basis: {second_result}")
         #print(f"{self.name} measured the qubit in the computational basis: {result}")
         self.measurement_results.append(result)
 
