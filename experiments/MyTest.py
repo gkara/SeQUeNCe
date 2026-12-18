@@ -148,38 +148,65 @@ timeline.run()  # Rerun the timeline to process the new scheduled events (since 
 if bell_b.name in node_a.acknowledgments:
     print(f"{bell_b.name} arrived at B and was measured.")
     b_result = node_a.acknowledged_results[bell_b.name] # Read the message data instead of accessing B’s list directly.
+    a_state = timeline.quantum_manager.get(bell_a.quantum_state).state  # Read A's simulated quantum state after B's measurement (simulated inspection, a real node cannot access this directly due to actual collapse)
+    print(f"A's simulated state after B's measurement: {pretty_ket_binary(a_state)}")
     a_result = Photon.measure((KET0, KET1), bell_a, node_a.get_generator())
-    print(f"Bell-pair Z measurements: A = {a_result}, B = {b_result}")
+    print(f"Bell-pair Z measurements: A = {a_result}, B = {b_result}\n")
 else:
-    print(f"{bell_b.name} was lost in the channel.")
+    print(f"{bell_b.name} was lost in the channel.\n")
 
 
+# Prepare independent pairs for future transmission trials.
+bell_pairs = []
+for index in range(10):
+    photon_a = Photon(f"pair_{index}_a", timeline, location=node_a, use_qm=True)
+    photon_b = Photon(f"pair_{index}_b", timeline, location=node_a, use_qm=True)
+    timeline.quantum_manager.run_circuit(bell_circuit, [photon_a.quantum_state, photon_b.quantum_state])
+    bell_pairs.append((photon_a, photon_b))
+
+print(f"Prepared {len(bell_pairs)} Bell pairs at A.")
+
+# Schedule each pair's B photon; A retains the other photon.
+for photon_a, photon_b in bell_pairs:
+    send_time = node_a.schedule_qubit(node_b.name, timeline.now())
+    node_b.send_times[photon_b.name] = send_time
+    timeline.schedule(Event(send_time, Process(node_a, "send_qubit", [node_b.name, photon_b]))) # Send B photon to node B
+
+timeline.run()
+arrived = sum(photon_b.name in node_a.acknowledgments for photon_a, photon_b in bell_pairs)
+print(f"Bell photons received by B: {arrived} out of {len(bell_pairs)}") # We have channel loss, because one photon of the pair was sent through the quantum channel.
+
+# Compare A's measurement with the result B sent in its acknowledgment.
+matches = 0
+for photon_a, photon_b in bell_pairs:
+    if photon_b.name in node_a.acknowledged_results:
+        b_result = node_a.acknowledged_results[photon_b.name]
+        a_result = Photon.measure((KET0, KET1), photon_a, node_a.get_generator()) # Measure A's photon in the Z basis.
+        print(f"{photon_b.name}: A = {a_result}, B = {b_result}")
+        if a_result == b_result:
+            matches += 1
+
+print(f"Matching measurements: {matches} out of {arrived}\n")
 
 
+# For quantum-manager photons, apply H before measuring in Z to measure in X.
+x_measurement = Circuit(1)
+x_measurement.h(0) # Applying a Hadamard gate before a Z measurement gives an X-basis measurement.
 
+# We now create fresh Bell pairs and measure both photons in the X basis.
+# We apply a H gate to each before measuring in Z, because for quantum-manager photons Photon.measure doesn’t apply the requested basis itself.
+x_matches = 0
+for index in range(10):
+    x_photon_a = Photon(f"x_pair_{index}_a", timeline, use_qm=True)
+    x_photon_b = Photon(f"x_pair_{index}_b", timeline, use_qm=True)
+    timeline.quantum_manager.run_circuit(bell_circuit, [x_photon_a.quantum_state, x_photon_b.quantum_state])
+    timeline.quantum_manager.run_circuit(x_measurement, [x_photon_a.quantum_state])
+    timeline.quantum_manager.run_circuit(x_measurement, [x_photon_b.quantum_state])
+    x_a_result = Photon.measure((KET0, KET1), x_photon_a, node_a.get_generator()) # Photon.measure ignores the supplied basis for quantum-manager photons.
+    x_b_result = Photon.measure((KET0, KET1), x_photon_b, node_b.get_generator()) # Result 0 means |+⟩; 1 means |−⟩.
+    print(f"X pair {index}: A = {x_a_result}, B = {x_b_result}")
+    if x_a_result == x_b_result:
+        x_matches += 1
 
+print(f"Matching X measurements: {x_matches} out of 10")
 
-
-
-
-
-
-# class ReceiverNode(Node):
-#     def receive_qubit(self, src: str, qubit: Photon) -> None:
-#         print(f"{self.name} received a qubit from {src}: {qubit.quantum_state.state}")
-#         result = Photon.measure((KET0, KET1), qubit, self.get_generator())  # Measure the qubit in the computational basis
-#         print(f"{self.name} measured the qubit in the computational basis: {result}")
-
-
-# timeline = Timeline()
-# node_a = Node("A", timeline)
-# node_b = ReceiverNode("B", timeline)
-
-# channel = QuantumChannel("A_to_B", timeline, attenuation=0, distance=1000)
-# channel.set_ends(node_a, node_b.name)
-# timeline.init()
-
-# qubit = Photon("qubit_0", timeline, quantum_state=(2**-0.5, 2**-0.5))  # Τhe tuple contains the amplitudes for (|0>) and (|1>) states.
-# send_process = Process(node_a, "send_qubit", [node_b.name, qubit])  # SeQUeNCe represents actions as processes that 
-# timeline.schedule(Event(0, send_process))                           # can be scheduled in simulated time
-# timeline.run()
