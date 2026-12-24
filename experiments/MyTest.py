@@ -75,6 +75,7 @@ class ReceiverNode(Node):
         self.send_times = {}
         self.transit_delays = []
         self.sifting_bases = []
+        self.sifting_results = []
         self.matching_basis_indices = []
 
     def receive_message(self, src: str, msg: Message) -> None:
@@ -246,7 +247,9 @@ print(f"Matching mixed-basis results: {mixed_basis_matches} out of 10\n")
 
 # Each side randomly chooses Z or X for every pair; record the choices locally.
 a_basis_choices = []
+a_sifting_results = []
 node_b.sifting_bases.clear()
+node_b.sifting_results.clear()
 for index in range(10):
     pair_a = Photon(f"sift_pair_{index}_a", timeline, use_qm=True)
     pair_b = Photon(f"sift_pair_{index}_b", timeline, use_qm=True)
@@ -261,10 +264,22 @@ for index in range(10):
     if b_basis == 1:
         timeline.quantum_manager.run_circuit(x_measurement, [pair_b.quantum_state])
 
-    Photon.measure((KET0, KET1), pair_a, node_a.get_generator())
-    Photon.measure((KET0, KET1), pair_b, node_b.get_generator())
+    a_result = Photon.measure((KET0, KET1), pair_a, node_a.get_generator())
+    b_result = Photon.measure((KET0, KET1), pair_b, node_b.get_generator())
+    a_sifting_results.append(a_result)
+    node_b.sifting_results.append(b_result)
 
 # A publicly announces only her basis choices; the actual measurement outcomes stay private.
 node_a.send_message(node_b.name, BasisAnnouncement(a_basis_choices))
 timeline.run()
-print(f"A and B now agree to keep {len(node_a.sifted_round_indices)} out of 10 rounds.\n")
+
+# Use the returned round indices to select each side's locally stored outcomes.
+a_sifted_results = [a_sifting_results[index] for index in node_a.sifted_round_indices]
+b_sifted_results = [node_b.sifting_results[index] for index in node_a.sifted_round_indices]
+print(f"A and B keep {len(node_a.sifted_round_indices)} out of 10 rounds:")
+for round_index, a_bit, b_bit in zip(node_a.sifted_round_indices, a_sifted_results, b_sifted_results):
+    basis_name = "X" if a_basis_choices[round_index] == 1 else "Z"
+    print(f"  Round {round_index} ({basis_name}): A={a_bit}, B={b_bit}")
+
+matching_sifted_results = sum(a_bit == b_bit for a_bit, b_bit in zip(a_sifted_results, b_sifted_results))
+print(f"Matching sifted results: {matching_sifted_results} out of {len(a_sifted_results)}\n")
