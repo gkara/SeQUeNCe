@@ -255,6 +255,9 @@ print(f"Matching measurements: {matches} out of {arrived}\n")
 # For a quantum-manager photon, apply H before measuring in Z to measure in X.
 x_measurement = Circuit(1)
 x_measurement.h(0)  # Applying H before Z is equivalent to an X-basis measurement.
+measurement_bit_flip = Circuit(1)
+measurement_bit_flip.x(0)
+bit_flip_probability = 0.2  # Set to 0 for an ideal run; increase to introduce more measurement errors.
 
 # Compare different measurement bases: A measures in Z, while B measures in X.
 # Fresh pairs are used because each measurement changes the quantum state.
@@ -276,6 +279,7 @@ print(f"Matching mixed-basis results: {mixed_basis_matches} out of 10\n")
 # Each side randomly chooses Z or X for every pair; record the choices locally.
 a_basis_choices = []
 a_sifting_results = []
+bit_flip_applied = []
 node_b.sifting_bases.clear()
 node_b.sifting_results.clear()
 num_sifting_pairs = 100
@@ -293,6 +297,12 @@ for index in range(num_sifting_pairs):
     if b_basis == 1:
         timeline.quantum_manager.run_circuit(x_measurement, [pair_b.quantum_state])
 
+    # Apply X after basis selection so it flips B's measured 0/1 result in either basis.
+    flipped = node_b.get_generator().random() < bit_flip_probability
+    if flipped:
+        timeline.quantum_manager.run_circuit(measurement_bit_flip, [pair_b.quantum_state])
+    bit_flip_applied.append(flipped)
+
     a_result = Photon.measure((KET0, KET1), pair_a, node_a.get_generator())
     b_result = Photon.measure((KET0, KET1), pair_b, node_b.get_generator())
     a_sifting_results.append(a_result)
@@ -303,6 +313,8 @@ node_a.send_message(node_b.name, BasisAnnouncement(a_basis_choices))
 timeline.run()
 
 print(f"A and B keep {len(node_a.sifted_round_indices)} out of {num_sifting_pairs} rounds after sifting.")
+injected_sifted_errors = sum(bit_flip_applied[index] for index in node_a.sifted_round_indices)
+print(f"Simulation ground truth: {injected_sifted_errors} bit flips occurred in kept rounds.")
 
 # Reveal a random sample of kept bits to estimate errors; remove those bits from the candidate key.
 if node_a.sifted_round_indices:
