@@ -258,6 +258,7 @@ x_measurement.h(0)  # Applying H before Z is equivalent to an X-basis measuremen
 measurement_bit_flip = Circuit(1)
 measurement_bit_flip.x(0)
 bit_flip_probability = 0.2  # Set to 0 for an ideal run; increase to introduce more measurement errors.
+max_sample_error_rate = 0.20  # Illustrative threshold for this toy simulation, not a security guarantee.
 
 # Compare different measurement bases: A measures in Z, while B measures in X.
 # Fresh pairs are used because each measurement changes the quantum state.
@@ -339,7 +340,11 @@ if node_a.sifted_round_indices:
     candidate_b_bits = [node_b.sifting_results[index] for index in candidate_rounds]
     error_rate = sum(node_a.test_bit_errors.values()) / sample_size
     print(f"Tested {sample_size} bits; estimated error rate: {error_rate:.1%}")
-    print(f"A's remaining candidate bits: {candidate_a_bits}")
-    print(f"B's remaining candidate bits: {candidate_b_bits}\n")
+    if error_rate > max_sample_error_rate:
+        print(f"Estimate exceeds the {max_sample_error_rate:.0%} threshold; abort and do not use the candidate bits.\n")
+    else:
+        print("Estimate is below the threshold; candidate bits remain for later processing.")
+        print(f"A's remaining candidate bits: {candidate_a_bits}")
+        print(f"B's remaining candidate bits: {candidate_b_bits}\n")
 else:
     print("No sifted rounds are available for an error-rate sample.\n")
