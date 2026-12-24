@@ -68,9 +68,8 @@ class SenderNode(Node):
         self.acknowledgments = []
         self.acknowledged_results = {}
         self.sifted_round_indices = []
-        self.test_round_index = None
-        self.test_bit_a = None
-        self.test_bit_error = None
+        self.test_bits_a = {}
+        self.test_bit_errors = {}
 
     def receive_message(self, src: str, msg: Message) -> None:
         if isinstance(msg, AckMessage) and msg.msg_type == MessageType.ACK:
@@ -82,11 +81,11 @@ class SenderNode(Node):
             self.sifted_round_indices = msg.payload
             print(f"A received the kept round numbers from {src}: {self.sifted_round_indices}")
         elif isinstance(msg, TestBitResponse) and msg.msg_type == MessageType.TEST_BIT_RESPONSE:
-            if msg.round_index != self.test_round_index:
+            if msg.round_index not in self.test_bits_a:
                 raise ValueError("Test-bit response refers to an unexpected round")
-            self.test_bit_error = self.test_bit_a != msg.bit
+            self.test_bit_errors[msg.round_index] = self.test_bits_a[msg.round_index] != msg.bit
             print(f"A received B's publicly revealed test bit for round {msg.round_index}: {msg.bit}")
-            print(f"Test-bit comparison: {'error' if self.test_bit_error else 'match'}")
+            print(f"Test-bit comparison: {'error' if self.test_bit_errors[msg.round_index] else 'match'}")
         else:
             raise ValueError(f"Unexpected message type: {msg.msg_type}")
 
@@ -100,7 +99,6 @@ class ReceiverNode(Node):
         self.sifting_bases = []
         self.sifting_results = []
         self.matching_basis_indices = []
-        self.test_round_index = None
 
     def receive_message(self, src: str, msg: Message) -> None:
         if isinstance(msg, BasisAnnouncement) and msg.msg_type == MessageType.BASIS_ANNOUNCEMENT:
@@ -116,7 +114,6 @@ class ReceiverNode(Node):
         elif isinstance(msg, TestBitAnnouncement) and msg.msg_type == MessageType.TEST_BIT_ANNOUNCEMENT:
             if msg.round_index not in self.matching_basis_indices:
                 raise ValueError("Test bit must come from a round kept during basis sifting")
-            self.test_round_index = msg.round_index
             print(f"B received A's publicly revealed test bit for round {msg.round_index}: {msg.bit}")
             self.send_message(src, TestBitResponse(msg.round_index, self.sifting_results[msg.round_index]))
         else:
@@ -281,7 +278,8 @@ a_basis_choices = []
 a_sifting_results = []
 node_b.sifting_bases.clear()
 node_b.sifting_results.clear()
-for index in range(10):
+num_sifting_pairs = 100
+for index in range(num_sifting_pairs):
     pair_a = Photon(f"sift_pair_{index}_a", timeline, use_qm=True)
     pair_b = Photon(f"sift_pair_{index}_b", timeline, use_qm=True)
     timeline.quantum_manager.run_circuit(bell_circuit, [pair_a.quantum_state, pair_b.quantum_state])
@@ -304,40 +302,32 @@ for index in range(10):
 node_a.send_message(node_b.name, BasisAnnouncement(a_basis_choices))
 timeline.run()
 
-# Use the returned round indices to select each side's locally stored outcomes.
-a_sifted_results = [a_sifting_results[index] for index in node_a.sifted_round_indices]
-b_sifted_results = [node_b.sifting_results[index] for index in node_a.sifted_round_indices]
-print(f"A and B keep {len(node_a.sifted_round_indices)} out of 10 rounds:")
-for round_index, a_bit, b_bit in zip(node_a.sifted_round_indices, a_sifted_results, b_sifted_results):
-    basis_name = "X" if a_basis_choices[round_index] == 1 else "Z"
-    print(f"  Round {round_index} ({basis_name}): A={a_bit}, B={b_bit}")
+print(f"A and B keep {len(node_a.sifted_round_indices)} out of {num_sifting_pairs} rounds after sifting.")
 
-matching_sifted_results = sum(a_bit == b_bit for a_bit, b_bit in zip(a_sifted_results, b_sifted_results))
-print(f"Matching sifted results: {matching_sifted_results} out of {len(a_sifted_results)}\n")
-
-
-# Publicly reveal one kept bit to estimate errors; remove it from candidate key bits.
+# Reveal a random sample of kept bits to estimate errors; remove those bits from the candidate key.
 if node_a.sifted_round_indices:
-    test_position = node_a.get_generator().integers(len(node_a.sifted_round_indices))
-    node_a.test_round_index = node_a.sifted_round_indices[test_position]
-    node_a.test_bit_a = a_sifting_results[node_a.test_round_index]
-    node_a.send_message(
-        node_b.name,
-        TestBitAnnouncement(node_a.test_round_index, node_a.test_bit_a),
-    )
+    sample_size = max(1, len(node_a.sifted_round_indices) // 5)
+    test_rounds = [
+        int(index) for index in node_a.get_generator().choice(
+            node_a.sifted_round_indices, size=sample_size, replace=False
+        )
+    ]
+    node_a.test_bits_a = {index: a_sifting_results[index] for index in test_rounds}
+    for round_index, bit in node_a.test_bits_a.items():
+        node_a.send_message(node_b.name, TestBitAnnouncement(round_index, bit))
     timeline.run()
-    if node_a.test_bit_error is None:
-        raise RuntimeError("The test-bit response was not received")
+    if len(node_a.test_bit_errors) != sample_size:
+        raise RuntimeError("Not all test-bit responses were received")
 
     candidate_rounds = [
         round_index for round_index in node_a.sifted_round_indices
-        if round_index != node_a.test_round_index
+        if round_index not in node_a.test_bits_a
     ]
     candidate_a_bits = [a_sifting_results[index] for index in candidate_rounds]
     candidate_b_bits = [node_b.sifting_results[index] for index in candidate_rounds]
-    error_rate = int(node_a.test_bit_error)  # One test bit gives a coarse 0% or 100% estimate.
-    print(f"Test-bit error estimate: {error_rate:.0%}")
+    error_rate = sum(node_a.test_bit_errors.values()) / sample_size
+    print(f"Tested {sample_size} bits; estimated error rate: {error_rate:.1%}")
     print(f"A's remaining candidate bits: {candidate_a_bits}")
     print(f"B's remaining candidate bits: {candidate_b_bits}\n")
 else:
-    print("No sifted rounds are available for a test-bit comparison.\n")
+    print("No sifted rounds are available for an error-rate sample.\n")
