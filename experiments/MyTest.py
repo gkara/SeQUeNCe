@@ -29,6 +29,7 @@ def pretty_ket_binary(vector):
 class MessageType(Enum):
     ACK = "ack"
     BASIS_ANNOUNCEMENT = "basis_announcement"
+    MATCHING_ROUNDS = "matching_rounds"
 
 class AckMessage(Message):
     def __init__(self, photon_name: str, measurement_result: int):
@@ -41,20 +42,30 @@ class BasisAnnouncement(Message):
         super().__init__(MessageType.BASIS_ANNOUNCEMENT, "B")
         self.payload = bases
 
+class MatchingRoundsMessage(Message):
+    def __init__(self, matching_indices: list[int]):
+        super().__init__(MessageType.MATCHING_ROUNDS, "A")
+        self.payload = matching_indices
+
 
 class SenderNode(Node):
     def __init__(self, name: str, timeline: Timeline) -> None:
         super().__init__(name, timeline)
         self.acknowledgments = []
         self.acknowledged_results = {}
+        self.sifted_round_indices = []
 
     def receive_message(self, src: str, msg: Message) -> None:
-        if not isinstance(msg, AckMessage) or msg.msg_type != MessageType.ACK:
+        if isinstance(msg, AckMessage) and msg.msg_type == MessageType.ACK:
+            if not self.acknowledgments:
+                print(f"{self.name} received an acknowledgment from {src} for {msg.payload}")
+            self.acknowledgments.append(msg.payload)
+            self.acknowledged_results[msg.payload] = msg.measurement_result
+        elif isinstance(msg, MatchingRoundsMessage) and msg.msg_type == MessageType.MATCHING_ROUNDS:
+            self.sifted_round_indices = msg.payload
+            print(f"A received the kept round numbers from {src}: {self.sifted_round_indices}")
+        else:
             raise ValueError(f"Unexpected message type: {msg.msg_type}")
-        if not self.acknowledgments:
-            print(f"{self.name} received an acknowledgment from {src} for {msg.payload}")
-        self.acknowledgments.append(msg.payload)
-        self.acknowledged_results[msg.payload] = msg.measurement_result
 
 
 class ReceiverNode(Node):
@@ -77,6 +88,7 @@ class ReceiverNode(Node):
             if a_basis == self.sifting_bases[index]
         ]
         print(f"B received A's basis announcement; matching rounds: {self.matching_basis_indices}")
+        self.send_message(src, MatchingRoundsMessage(self.matching_basis_indices))
 
     def receive_qubit(self, src: str, qubit: Photon) -> None:
         self.transit_delays.append(self.timeline.now() - self.send_times[qubit.name])
@@ -255,4 +267,4 @@ for index in range(10):
 # A publicly announces only her basis choices; the actual measurement outcomes stay private.
 node_a.send_message(node_b.name, BasisAnnouncement(a_basis_choices))
 timeline.run()
-print(f"Kept {len(node_b.matching_basis_indices)} out of 10 rounds after basis sifting.\n")
+print(f"A and B now agree to keep {len(node_a.sifted_round_indices)} out of 10 rounds.\n")
