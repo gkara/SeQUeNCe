@@ -189,24 +189,23 @@ for photon_a, photon_b in bell_pairs:
 print(f"Matching measurements: {matches} out of {arrived}\n")
 
 
-# For quantum-manager photons, apply H before measuring in Z to measure in X.
+# For a quantum-manager photon, apply H before measuring in Z to measure in X.
 x_measurement = Circuit(1)
-x_measurement.h(0) # Applying a Hadamard gate before a Z measurement gives an X-basis measurement.
+x_measurement.h(0)  # Applying H before Z is equivalent to an X-basis measurement.
 
-# We now create fresh Bell pairs and measure both photons in the X basis.
-# We apply a H gate to each before measuring in Z, because for quantum-manager photons Photon.measure doesn’t apply the requested basis itself.
-x_matches = 0
+# Compare different measurement bases: A measures in Z, while B measures in X.
+# Fresh pairs are used because each measurement changes the quantum state.
+mixed_basis_matches = 0
 for index in range(10):
-    x_photon_a = Photon(f"x_pair_{index}_a", timeline, use_qm=True)
-    x_photon_b = Photon(f"x_pair_{index}_b", timeline, use_qm=True)
-    timeline.quantum_manager.run_circuit(bell_circuit, [x_photon_a.quantum_state, x_photon_b.quantum_state])
-    timeline.quantum_manager.run_circuit(x_measurement, [x_photon_a.quantum_state])
-    timeline.quantum_manager.run_circuit(x_measurement, [x_photon_b.quantum_state])
-    x_a_result = Photon.measure((KET0, KET1), x_photon_a, node_a.get_generator()) # Photon.measure ignores the supplied basis for quantum-manager photons.
-    x_b_result = Photon.measure((KET0, KET1), x_photon_b, node_b.get_generator()) # Result 0 means |+⟩; 1 means |−⟩.
-    print(f"X pair {index}: A = {x_a_result}, B = {x_b_result}")
-    if x_a_result == x_b_result:
-        x_matches += 1
+    mixed_photon_a = Photon(f"mixed_pair_{index}_a", timeline, use_qm=True)
+    mixed_photon_b = Photon(f"mixed_pair_{index}_b", timeline, use_qm=True)
+    timeline.quantum_manager.run_circuit(bell_circuit, [mixed_photon_a.quantum_state, mixed_photon_b.quantum_state])
+    timeline.quantum_manager.run_circuit(x_measurement, [mixed_photon_b.quantum_state])
+    a_result = Photon.measure((KET0, KET1), mixed_photon_a, node_a.get_generator())  # Z-basis result: 0 or 1.
+    b_result = Photon.measure((KET0, KET1), mixed_photon_b, node_b.get_generator())  # X-basis result: 0 means |+>, 1 means |->.
+    print(f"Mixed-basis pair {index}: A (Z) = {a_result}, B (X) = {b_result}")
+    if a_result == b_result:
+        mixed_basis_matches += 1
 
-print(f"Matching X measurements: {x_matches} out of 10")
+print(f"Matching mixed-basis results: {mixed_basis_matches} out of 10")
 
