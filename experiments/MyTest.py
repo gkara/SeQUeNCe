@@ -207,5 +207,36 @@ for index in range(10):
     if a_result == b_result:
         mixed_basis_matches += 1
 
-print(f"Matching mixed-basis results: {mixed_basis_matches} out of 10")
+print(f"Matching mixed-basis results: {mixed_basis_matches} out of 10\n")
 
+
+# Sifting step: Only keep pairs where both parties chose the same measurement basis.
+# Now let each side randomly choose Z or X, then keep only pairs with matching bases.
+sifted = 0
+sifted_matches = 0
+for index in range(10):
+    pair_a = Photon(f"sift_pair_{index}_a", timeline, use_qm=True)
+    pair_b = Photon(f"sift_pair_{index}_b", timeline, use_qm=True)
+    timeline.quantum_manager.run_circuit(bell_circuit, [pair_a.quantum_state, pair_b.quantum_state])
+
+    a_basis = node_a.get_generator().integers(2)  # 0 selects Z; 1 selects X.
+    b_basis = node_b.get_generator().integers(2)
+    if a_basis == 1:
+        timeline.quantum_manager.run_circuit(x_measurement, [pair_a.quantum_state])
+    if b_basis == 1:
+        timeline.quantum_manager.run_circuit(x_measurement, [pair_b.quantum_state])
+
+    a_result = Photon.measure((KET0, KET1), pair_a, node_a.get_generator())
+    b_result = Photon.measure((KET0, KET1), pair_b, node_b.get_generator())
+    a_basis_name = "X" if a_basis == 1 else "Z"
+    b_basis_name = "X" if b_basis == 1 else "Z"
+
+    if a_basis == b_basis:
+        sifted += 1
+        if a_result == b_result:
+            sifted_matches += 1
+        print(f"Pair {index}: both chose {a_basis_name}; results A={a_result}, B={b_result} (keep)")
+    else:
+        print(f"Pair {index}: A chose {a_basis_name}, B chose {b_basis_name} (discard)")
+
+print(f"Sifting step => Kept {sifted} out of 10 pairs; matching results: {sifted_matches} out of {sifted}\n")
