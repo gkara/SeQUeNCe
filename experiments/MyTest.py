@@ -30,6 +30,8 @@ class MessageType(Enum):
     ACK = "ack"
     BASIS_ANNOUNCEMENT = "basis_announcement"
     MATCHING_ROUNDS = "matching_rounds"
+    TEST_BIT_ANNOUNCEMENT = "test_bit_announcement"
+    TEST_BIT_RESPONSE = "test_bit_response"
 
 class AckMessage(Message):
     def __init__(self, photon_name: str, measurement_result: int):
@@ -47,6 +49,18 @@ class MatchingRoundsMessage(Message):
         super().__init__(MessageType.MATCHING_ROUNDS, "A")
         self.payload = matching_indices
 
+class TestBitAnnouncement(Message):
+    def __init__(self, round_index: int, bit: int):
+        super().__init__(MessageType.TEST_BIT_ANNOUNCEMENT, "B")
+        self.round_index = round_index
+        self.bit = bit
+
+class TestBitResponse(Message):
+    def __init__(self, round_index: int, bit: int):
+        super().__init__(MessageType.TEST_BIT_RESPONSE, "A")
+        self.round_index = round_index
+        self.bit = bit
+
 
 class SenderNode(Node):
     def __init__(self, name: str, timeline: Timeline) -> None:
@@ -54,6 +68,9 @@ class SenderNode(Node):
         self.acknowledgments = []
         self.acknowledged_results = {}
         self.sifted_round_indices = []
+        self.test_round_index = None
+        self.test_bit_a = None
+        self.test_bit_error = None
 
     def receive_message(self, src: str, msg: Message) -> None:
         if isinstance(msg, AckMessage) and msg.msg_type == MessageType.ACK:
@@ -64,6 +81,12 @@ class SenderNode(Node):
         elif isinstance(msg, MatchingRoundsMessage) and msg.msg_type == MessageType.MATCHING_ROUNDS:
             self.sifted_round_indices = msg.payload
             print(f"A received the kept round numbers from {src}: {self.sifted_round_indices}")
+        elif isinstance(msg, TestBitResponse) and msg.msg_type == MessageType.TEST_BIT_RESPONSE:
+            if msg.round_index != self.test_round_index:
+                raise ValueError("Test-bit response refers to an unexpected round")
+            self.test_bit_error = self.test_bit_a != msg.bit
+            print(f"A received B's publicly revealed test bit for round {msg.round_index}: {msg.bit}")
+            print(f"Test-bit comparison: {'error' if self.test_bit_error else 'match'}")
         else:
             raise ValueError(f"Unexpected message type: {msg.msg_type}")
 
@@ -77,19 +100,27 @@ class ReceiverNode(Node):
         self.sifting_bases = []
         self.sifting_results = []
         self.matching_basis_indices = []
+        self.test_round_index = None
 
     def receive_message(self, src: str, msg: Message) -> None:
-        if not isinstance(msg, BasisAnnouncement) or msg.msg_type != MessageType.BASIS_ANNOUNCEMENT:
-            raise ValueError(f"Unexpected message type: {msg.msg_type}")
-        if len(msg.payload) != len(self.sifting_bases):
-            raise ValueError("Basis announcement length does not match B's measurement rounds")
+        if isinstance(msg, BasisAnnouncement) and msg.msg_type == MessageType.BASIS_ANNOUNCEMENT:
+            if len(msg.payload) != len(self.sifting_bases):
+                raise ValueError("Basis announcement length does not match B's measurement rounds")
 
-        self.matching_basis_indices = [
-            index for index, a_basis in enumerate(msg.payload)
-            if a_basis == self.sifting_bases[index]
-        ]
-        print(f"B received A's basis announcement; matching rounds: {self.matching_basis_indices}")
-        self.send_message(src, MatchingRoundsMessage(self.matching_basis_indices))
+            self.matching_basis_indices = [
+                index for index, a_basis in enumerate(msg.payload)
+                if a_basis == self.sifting_bases[index]
+            ]
+            print(f"B received A's basis announcement; matching rounds: {self.matching_basis_indices}")
+            self.send_message(src, MatchingRoundsMessage(self.matching_basis_indices))
+        elif isinstance(msg, TestBitAnnouncement) and msg.msg_type == MessageType.TEST_BIT_ANNOUNCEMENT:
+            if msg.round_index not in self.matching_basis_indices:
+                raise ValueError("Test bit must come from a round kept during basis sifting")
+            self.test_round_index = msg.round_index
+            print(f"B received A's publicly revealed test bit for round {msg.round_index}: {msg.bit}")
+            self.send_message(src, TestBitResponse(msg.round_index, self.sifting_results[msg.round_index]))
+        else:
+            raise ValueError(f"Unexpected message type: {msg.msg_type}")
 
     def receive_qubit(self, src: str, qubit: Photon) -> None:
         self.transit_delays.append(self.timeline.now() - self.send_times[qubit.name])
@@ -283,3 +314,30 @@ for round_index, a_bit, b_bit in zip(node_a.sifted_round_indices, a_sifted_resul
 
 matching_sifted_results = sum(a_bit == b_bit for a_bit, b_bit in zip(a_sifted_results, b_sifted_results))
 print(f"Matching sifted results: {matching_sifted_results} out of {len(a_sifted_results)}\n")
+
+
+# Publicly reveal one kept bit to estimate errors; remove it from candidate key bits.
+if node_a.sifted_round_indices:
+    test_position = node_a.get_generator().integers(len(node_a.sifted_round_indices))
+    node_a.test_round_index = node_a.sifted_round_indices[test_position]
+    node_a.test_bit_a = a_sifting_results[node_a.test_round_index]
+    node_a.send_message(
+        node_b.name,
+        TestBitAnnouncement(node_a.test_round_index, node_a.test_bit_a),
+    )
+    timeline.run()
+    if node_a.test_bit_error is None:
+        raise RuntimeError("The test-bit response was not received")
+
+    candidate_rounds = [
+        round_index for round_index in node_a.sifted_round_indices
+        if round_index != node_a.test_round_index
+    ]
+    candidate_a_bits = [a_sifting_results[index] for index in candidate_rounds]
+    candidate_b_bits = [node_b.sifting_results[index] for index in candidate_rounds]
+    error_rate = int(node_a.test_bit_error)  # One test bit gives a coarse 0% or 100% estimate.
+    print(f"Test-bit error estimate: {error_rate:.0%}")
+    print(f"A's remaining candidate bits: {candidate_a_bits}")
+    print(f"B's remaining candidate bits: {candidate_b_bits}\n")
+else:
+    print("No sifted rounds are available for a test-bit comparison.\n")
