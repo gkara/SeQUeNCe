@@ -32,6 +32,8 @@ class MessageType(Enum):
     MATCHING_ROUNDS = "matching_rounds"
     TEST_BIT_ANNOUNCEMENT = "test_bit_announcement"
     TEST_BIT_RESPONSE = "test_bit_response"
+    PARITY_ANNOUNCEMENT = "parity_announcement"
+    MISMATCHED_BLOCKS = "mismatched_blocks"
 
 class AckMessage(Message):
     def __init__(self, photon_name: str, measurement_result: int):
@@ -61,6 +63,18 @@ class TestBitResponse(Message):
         self.round_index = round_index
         self.bit = bit
 
+class ParityAnnouncement(Message):
+    def __init__(self, round_indices: list[int], block_size: int, parities: list[int]):
+        super().__init__(MessageType.PARITY_ANNOUNCEMENT, "B")
+        self.round_indices = round_indices
+        self.block_size = block_size
+        self.parities = parities
+
+class MismatchedBlocksMessage(Message):
+    def __init__(self, block_indices: list[int]):
+        super().__init__(MessageType.MISMATCHED_BLOCKS, "A")
+        self.payload = block_indices
+
 
 class SenderNode(Node):
     def __init__(self, name: str, timeline: Timeline) -> None:
@@ -70,6 +84,7 @@ class SenderNode(Node):
         self.sifted_round_indices = []
         self.test_bits_a = {}
         self.test_bit_errors = {}
+        self.mismatched_blocks = None
 
     def receive_message(self, src: str, msg: Message) -> None:
         if isinstance(msg, AckMessage) and msg.msg_type == MessageType.ACK:
@@ -86,6 +101,9 @@ class SenderNode(Node):
             self.test_bit_errors[msg.round_index] = self.test_bits_a[msg.round_index] != msg.bit
             print(f"A received B's publicly revealed test bit for round {msg.round_index}: {msg.bit}")
             print(f"Test-bit comparison: {'error' if self.test_bit_errors[msg.round_index] else 'match'}")
+        elif isinstance(msg, MismatchedBlocksMessage) and msg.msg_type == MessageType.MISMATCHED_BLOCKS:
+            self.mismatched_blocks = msg.payload
+            print(f"A received mismatched block indices from {src}: {self.mismatched_blocks}")
         else:
             raise ValueError(f"Unexpected message type: {msg.msg_type}")
 
@@ -116,6 +134,27 @@ class ReceiverNode(Node):
                 raise ValueError("Test bit must come from a round kept during basis sifting")
             print(f"B received A's publicly revealed test bit for round {msg.round_index}: {msg.bit}")
             self.send_message(src, TestBitResponse(msg.round_index, self.sifting_results[msg.round_index]))
+        elif isinstance(msg, ParityAnnouncement) and msg.msg_type == MessageType.PARITY_ANNOUNCEMENT:
+            if msg.block_size < 1:
+                raise ValueError("Parity block size must be positive")
+            if any(index not in self.matching_basis_indices for index in msg.round_indices):
+                raise ValueError("Parity announcement includes a round not kept during basis sifting")
+
+            b_parities = []
+            for start in range(0, len(msg.round_indices), msg.block_size):
+                parity = 0
+                for index in msg.round_indices[start:start + msg.block_size]:
+                    parity ^= self.sifting_results[index]
+                b_parities.append(parity)
+            if len(b_parities) != len(msg.parities):
+                raise ValueError("Parity announcement does not match the candidate block count")
+
+            mismatched_blocks = [
+                block_index for block_index, (a_parity, b_parity) in enumerate(zip(msg.parities, b_parities))
+                if a_parity != b_parity
+            ]
+            print(f"B compared Alice's block parities; mismatched blocks: {mismatched_blocks}")
+            self.send_message(src, MismatchedBlocksMessage(mismatched_blocks))
         else:
             raise ValueError(f"Unexpected message type: {msg.msg_type}")
 
@@ -257,7 +296,7 @@ x_measurement = Circuit(1)
 x_measurement.h(0)  # Applying H before Z is equivalent to an X-basis measurement.
 measurement_bit_flip = Circuit(1)
 measurement_bit_flip.x(0)
-bit_flip_probability = 0.2  # Set to 0 for an ideal run; increase to introduce more measurement errors.
+bit_flip_probability = 0.05  # Set to 0 for an ideal run; increase to introduce more measurement errors.
 max_sample_error_rate = 0.20  # Illustrative threshold for this toy simulation, not a security guarantee.
 
 # Compare different measurement bases: A measures in Z, while B measures in X.
@@ -343,8 +382,27 @@ if node_a.sifted_round_indices:
     if error_rate > max_sample_error_rate:
         print(f"Estimate exceeds the {max_sample_error_rate:.0%} threshold; abort and do not use the candidate bits.\n")
     else:
-        print("Estimate is below the threshold; candidate bits remain for later processing.")
+        print("Estimate is below the threshold; compare public block parities as a first reconciliation check.")
         print(f"A's remaining candidate bits: {candidate_a_bits}")
         print(f"B's remaining candidate bits: {candidate_b_bits}\n")
+
+        # Alice announces each block's parity, not its individual bits.
+        parity_block_size = 4
+        a_block_parities = []
+        for start in range(0, len(candidate_rounds), parity_block_size):
+            parity = 0
+            for bit in candidate_a_bits[start:start + parity_block_size]:
+                parity ^= bit
+            a_block_parities.append(parity)
+
+        node_a.mismatched_blocks = None
+        node_a.send_message(
+            node_b.name,
+            ParityAnnouncement(candidate_rounds, parity_block_size, a_block_parities),
+        )
+        timeline.run()
+        if node_a.mismatched_blocks is None:
+            raise RuntimeError("The block-parity response was not received")
+        print(f"Parity check flagged {len(node_a.mismatched_blocks)} blocks; it detects but does not correct errors.\n")
 else:
     print("No sifted rounds are available for an error-rate sample.\n")
