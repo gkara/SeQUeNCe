@@ -1,3 +1,4 @@
+from hashlib import sha256
 from enum import Enum
 
 from sequence.components.circuit import Circuit
@@ -44,6 +45,15 @@ def toeplitz_hash(bits: list[int], seed: list[int], output_length: int) -> list[
     return output
 
 
+def key_confirmation_tag(key: list[int], tag_length: int = 8) -> str:
+    """Create a short teaching tag; this is not an authenticated MAC."""
+    if not key or not 1 <= tag_length <= 256:
+        raise ValueError("A non-empty key and tag length from 1 to 256 are required")
+    key_text = "".join(str(bit) for bit in key)
+    digest_bits = "".join(f"{byte:08b}" for byte in sha256(key_text.encode("ascii")).digest())
+    return digest_bits[:tag_length]
+
+
 class MessageType(Enum):
     ACK = "ack"
     BASIS_ANNOUNCEMENT = "basis_announcement"
@@ -56,6 +66,7 @@ class MessageType(Enum):
     PARITY_QUERY_RESPONSE = "parity_query_response"
     CORRECT_BIT = "correct_bit"
     TOEPLITZ_SEED = "toeplitz_seed"
+    KEY_CONFIRMATION_TAG = "key_confirmation_tag"
 
 class AckMessage(Message):
     def __init__(self, photon_name: str, measurement_result: int):
@@ -121,6 +132,11 @@ class ToeplitzSeedMessage(Message):
         self.output_length = output_length
         self.seed = seed
 
+class KeyConfirmationTag(Message):
+    def __init__(self, tag: str):
+        super().__init__(MessageType.KEY_CONFIRMATION_TAG, "A")
+        self.tag = tag
+
 
 class SenderNode(Node):
     def __init__(self, name: str, timeline: Timeline) -> None:
@@ -133,6 +149,7 @@ class SenderNode(Node):
         self.mismatched_blocks = None
         self.parity_query_responses = {}
         self.privacy_amplified_key = None
+        self.key_confirmed = None
 
     def receive_message(self, src: str, msg: Message) -> None:
         if isinstance(msg, AckMessage) and msg.msg_type == MessageType.ACK:
@@ -156,6 +173,11 @@ class SenderNode(Node):
             if msg.query_id in self.parity_query_responses:
                 raise ValueError("Duplicate parity-query response")
             self.parity_query_responses[msg.query_id] = msg.parity
+        elif isinstance(msg, KeyConfirmationTag) and msg.msg_type == MessageType.KEY_CONFIRMATION_TAG:
+            if self.privacy_amplified_key is None:
+                raise RuntimeError("Alice has no compressed key to confirm")
+            self.key_confirmed = msg.tag == key_confirmation_tag(self.privacy_amplified_key)
+            print(f"A compared B's confirmation tag: {'match' if self.key_confirmed else 'mismatch'}")
         else:
             raise ValueError(f"Unexpected message type: {msg.msg_type}")
 
@@ -172,6 +194,7 @@ class ReceiverNode(Node):
         self.candidate_round_indices = []
         self.corrected_round_indices = []
         self.privacy_amplified_key = None
+        self.key_confirmed = None
 
     def receive_message(self, src: str, msg: Message) -> None:
         if isinstance(msg, BasisAnnouncement) and msg.msg_type == MessageType.BASIS_ANNOUNCEMENT:
@@ -232,6 +255,12 @@ class ReceiverNode(Node):
                 candidate_bits, msg.seed, msg.output_length
             )
             print(f"B independently compressed its candidate bits to {len(self.privacy_amplified_key)} bits")
+        elif isinstance(msg, KeyConfirmationTag) and msg.msg_type == MessageType.KEY_CONFIRMATION_TAG:
+            if self.privacy_amplified_key is None:
+                raise RuntimeError("Bob has no compressed key to confirm")
+            self.key_confirmed = msg.tag == key_confirmation_tag(self.privacy_amplified_key)
+            print(f"B compared A's confirmation tag: {'match' if self.key_confirmed else 'mismatch'}")
+            self.send_message(src, KeyConfirmationTag(key_confirmation_tag(self.privacy_amplified_key)))
         else:
             raise ValueError(f"Unexpected message type: {msg.msg_type}")
 
@@ -561,5 +590,17 @@ if node_a.sifted_round_indices:
                 f"Toeplitz compression reduced {len(candidate_a_bits)} candidate bits "
                 f"to {len(node_a.privacy_amplified_key)} bits for each side.\n"
             )
+
+            # Exchange only short tags derived from the compressed keys, never the keys themselves.
+            tag_length = 8
+            node_a.send_message(
+                node_b.name,
+                KeyConfirmationTag(key_confirmation_tag(node_a.privacy_amplified_key, tag_length)),
+            )
+            timeline.run()
+            if node_a.key_confirmed is None or node_b.key_confirmed is None:
+                raise RuntimeError("Key-confirmation exchange did not complete")
+            print(f"Final key confirmation: {'both tags match' if node_a.key_confirmed and node_b.key_confirmed else 'keys differ'}")
+            print(f"An {tag_length}-bit tag can falsely match with probability 1 in {2**tag_length} for unrelated keys.\n")
 else:
     print("No sifted rounds are available for an error-rate sample.\n")
