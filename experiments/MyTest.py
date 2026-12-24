@@ -34,6 +34,9 @@ class MessageType(Enum):
     TEST_BIT_RESPONSE = "test_bit_response"
     PARITY_ANNOUNCEMENT = "parity_announcement"
     MISMATCHED_BLOCKS = "mismatched_blocks"
+    PARITY_QUERY = "parity_query"
+    PARITY_QUERY_RESPONSE = "parity_query_response"
+    CORRECT_BIT = "correct_bit"
 
 class AckMessage(Message):
     def __init__(self, photon_name: str, measurement_result: int):
@@ -75,6 +78,23 @@ class MismatchedBlocksMessage(Message):
         super().__init__(MessageType.MISMATCHED_BLOCKS, "A")
         self.payload = block_indices
 
+class ParityQuery(Message):
+    def __init__(self, query_id: int, round_indices: list[int]):
+        super().__init__(MessageType.PARITY_QUERY, "B")
+        self.query_id = query_id
+        self.round_indices = round_indices
+
+class ParityQueryResponse(Message):
+    def __init__(self, query_id: int, parity: int):
+        super().__init__(MessageType.PARITY_QUERY_RESPONSE, "A")
+        self.query_id = query_id
+        self.parity = parity
+
+class CorrectBitMessage(Message):
+    def __init__(self, round_index: int):
+        super().__init__(MessageType.CORRECT_BIT, "B")
+        self.round_index = round_index
+
 
 class SenderNode(Node):
     def __init__(self, name: str, timeline: Timeline) -> None:
@@ -85,6 +105,7 @@ class SenderNode(Node):
         self.test_bits_a = {}
         self.test_bit_errors = {}
         self.mismatched_blocks = None
+        self.parity_query_responses = {}
 
     def receive_message(self, src: str, msg: Message) -> None:
         if isinstance(msg, AckMessage) and msg.msg_type == MessageType.ACK:
@@ -104,6 +125,10 @@ class SenderNode(Node):
         elif isinstance(msg, MismatchedBlocksMessage) and msg.msg_type == MessageType.MISMATCHED_BLOCKS:
             self.mismatched_blocks = msg.payload
             print(f"A received mismatched block indices from {src}: {self.mismatched_blocks}")
+        elif isinstance(msg, ParityQueryResponse) and msg.msg_type == MessageType.PARITY_QUERY_RESPONSE:
+            if msg.query_id in self.parity_query_responses:
+                raise ValueError("Duplicate parity-query response")
+            self.parity_query_responses[msg.query_id] = msg.parity
         else:
             raise ValueError(f"Unexpected message type: {msg.msg_type}")
 
@@ -117,6 +142,8 @@ class ReceiverNode(Node):
         self.sifting_bases = []
         self.sifting_results = []
         self.matching_basis_indices = []
+        self.candidate_round_indices = []
+        self.corrected_round_indices = []
 
     def receive_message(self, src: str, msg: Message) -> None:
         if isinstance(msg, BasisAnnouncement) and msg.msg_type == MessageType.BASIS_ANNOUNCEMENT:
@@ -139,6 +166,7 @@ class ReceiverNode(Node):
                 raise ValueError("Parity block size must be positive")
             if any(index not in self.matching_basis_indices for index in msg.round_indices):
                 raise ValueError("Parity announcement includes a round not kept during basis sifting")
+            self.candidate_round_indices = msg.round_indices
 
             b_parities = []
             for start in range(0, len(msg.round_indices), msg.block_size):
@@ -155,6 +183,19 @@ class ReceiverNode(Node):
             ]
             print(f"B compared Alice's block parities; mismatched blocks: {mismatched_blocks}")
             self.send_message(src, MismatchedBlocksMessage(mismatched_blocks))
+        elif isinstance(msg, ParityQuery) and msg.msg_type == MessageType.PARITY_QUERY:
+            if not msg.round_indices or any(index not in self.candidate_round_indices for index in msg.round_indices):
+                raise ValueError("Parity query includes rounds outside the candidate key")
+            parity = 0
+            for index in msg.round_indices:
+                parity ^= self.sifting_results[index]
+            self.send_message(src, ParityQueryResponse(msg.query_id, parity))
+        elif isinstance(msg, CorrectBitMessage) and msg.msg_type == MessageType.CORRECT_BIT:
+            if msg.round_index not in self.candidate_round_indices:
+                raise ValueError("Cannot correct a bit outside the candidate key")
+            self.sifting_results[msg.round_index] ^= 1
+            self.corrected_round_indices.append(msg.round_index)
+            print(f"B corrected its candidate bit at round {msg.round_index}")
         else:
             raise ValueError(f"Unexpected message type: {msg.msg_type}")
 
@@ -403,6 +444,47 @@ if node_a.sifted_round_indices:
         timeline.run()
         if node_a.mismatched_blocks is None:
             raise RuntimeError("The block-parity response was not received")
-        print(f"Parity check flagged {len(node_a.mismatched_blocks)} blocks; it detects but does not correct errors.\n")
+        print(f"Parity check flagged {len(node_a.mismatched_blocks)} blocks.")
+
+        # For each flagged block, compare left-half parities until one differing bit is located.
+        a_bits_by_round = dict(zip(candidate_rounds, candidate_a_bits))
+        query_id = 0
+        node_b.corrected_round_indices.clear()
+        for block_index in node_a.mismatched_blocks:
+            start = block_index * parity_block_size
+            active_rounds = candidate_rounds[start:start + parity_block_size]
+            while len(active_rounds) > 1:
+                midpoint = len(active_rounds) // 2
+                left_half = active_rounds[:midpoint]
+                a_left_parity = 0
+                for round_index in left_half:
+                    a_left_parity ^= a_bits_by_round[round_index]
+
+                query_id += 1
+                node_a.send_message(node_b.name, ParityQuery(query_id, left_half))
+                timeline.run()
+                if query_id not in node_a.parity_query_responses:
+                    raise RuntimeError(f"Parity response {query_id} was not received")
+                b_left_parity = node_a.parity_query_responses.pop(query_id)
+                active_rounds = left_half if a_left_parity != b_left_parity else active_rounds[midpoint:]
+
+            if not active_rounds:
+                raise RuntimeError(f"Could not locate an error in block {block_index}")
+            error_round = active_rounds[0]
+            print(f"A located a differing bit at round {error_round} in block {block_index}.")
+            node_a.send_message(node_b.name, CorrectBitMessage(error_round))
+            timeline.run()
+
+        # Recheck the same parities to see whether the corrections reconciled these blocks.
+        node_a.mismatched_blocks = None
+        node_a.send_message(
+            node_b.name,
+            ParityAnnouncement(candidate_rounds, parity_block_size, a_block_parities),
+        )
+        timeline.run()
+        if node_a.mismatched_blocks is None:
+            raise RuntimeError("The post-correction parity response was not received")
+        print(f"Corrected rounds: {node_b.corrected_round_indices}")
+        print(f"Blocks still flagged after correction: {node_a.mismatched_blocks}\n")
 else:
     print("No sifted rounds are available for an error-rate sample.\n")
