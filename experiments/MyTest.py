@@ -28,12 +28,18 @@ def pretty_ket_binary(vector):
 
 class MessageType(Enum):
     ACK = "ack"
+    BASIS_ANNOUNCEMENT = "basis_announcement"
 
 class AckMessage(Message):
     def __init__(self, photon_name: str, measurement_result: int):
         super().__init__(MessageType.ACK, "A")
         self.payload = photon_name
         self.measurement_result = measurement_result
+
+class BasisAnnouncement(Message):
+    def __init__(self, bases: list[int]):
+        super().__init__(MessageType.BASIS_ANNOUNCEMENT, "B")
+        self.payload = bases
 
 
 class SenderNode(Node):
@@ -57,6 +63,20 @@ class ReceiverNode(Node):
         self.measurement_results = []
         self.send_times = {}
         self.transit_delays = []
+        self.sifting_bases = []
+        self.matching_basis_indices = []
+
+    def receive_message(self, src: str, msg: Message) -> None:
+        if not isinstance(msg, BasisAnnouncement) or msg.msg_type != MessageType.BASIS_ANNOUNCEMENT:
+            raise ValueError(f"Unexpected message type: {msg.msg_type}")
+        if len(msg.payload) != len(self.sifting_bases):
+            raise ValueError("Basis announcement length does not match B's measurement rounds")
+
+        self.matching_basis_indices = [
+            index for index, a_basis in enumerate(msg.payload)
+            if a_basis == self.sifting_bases[index]
+        ]
+        print(f"B received A's basis announcement; matching rounds: {self.matching_basis_indices}")
 
     def receive_qubit(self, src: str, qubit: Photon) -> None:
         self.transit_delays.append(self.timeline.now() - self.send_times[qubit.name])
@@ -97,6 +117,8 @@ channel.set_ends(node_a, node_b.name)
 
 classical_channel = ClassicalChannel("B_to_A", timeline, distance=10_000)
 classical_channel.set_ends(node_b, node_a.name)
+classical_channel_a_to_b = ClassicalChannel("A_to_B_classical", timeline, distance=10_000)
+classical_channel_a_to_b.set_ends(node_a, node_b.name)
 
 timeline.init()
 
@@ -210,10 +232,9 @@ for index in range(10):
 print(f"Matching mixed-basis results: {mixed_basis_matches} out of 10\n")
 
 
-# Sifting step: Only keep pairs where both parties chose the same measurement basis.
-# Now let each side randomly choose Z or X, then keep only pairs with matching bases.
-sifted = 0
-sifted_matches = 0
+# Each side randomly chooses Z or X for every pair; record the choices locally.
+a_basis_choices = []
+node_b.sifting_bases.clear()
 for index in range(10):
     pair_a = Photon(f"sift_pair_{index}_a", timeline, use_qm=True)
     pair_b = Photon(f"sift_pair_{index}_b", timeline, use_qm=True)
@@ -221,22 +242,17 @@ for index in range(10):
 
     a_basis = node_a.get_generator().integers(2)  # 0 selects Z; 1 selects X.
     b_basis = node_b.get_generator().integers(2)
+    a_basis_choices.append(a_basis)
+    node_b.sifting_bases.append(b_basis)
     if a_basis == 1:
         timeline.quantum_manager.run_circuit(x_measurement, [pair_a.quantum_state])
     if b_basis == 1:
         timeline.quantum_manager.run_circuit(x_measurement, [pair_b.quantum_state])
 
-    a_result = Photon.measure((KET0, KET1), pair_a, node_a.get_generator())
-    b_result = Photon.measure((KET0, KET1), pair_b, node_b.get_generator())
-    a_basis_name = "X" if a_basis == 1 else "Z"
-    b_basis_name = "X" if b_basis == 1 else "Z"
+    Photon.measure((KET0, KET1), pair_a, node_a.get_generator())
+    Photon.measure((KET0, KET1), pair_b, node_b.get_generator())
 
-    if a_basis == b_basis:
-        sifted += 1
-        if a_result == b_result:
-            sifted_matches += 1
-        print(f"Pair {index}: both chose {a_basis_name}; results A={a_result}, B={b_result} (keep)")
-    else:
-        print(f"Pair {index}: A chose {a_basis_name}, B chose {b_basis_name} (discard)")
-
-print(f"Sifting step => Kept {sifted} out of 10 pairs; matching results: {sifted_matches} out of {sifted}\n")
+# A publicly announces only her basis choices; the actual measurement outcomes stay private.
+node_a.send_message(node_b.name, BasisAnnouncement(a_basis_choices))
+timeline.run()
+print(f"Kept {len(node_b.matching_basis_indices)} out of 10 rounds after basis sifting.\n")
