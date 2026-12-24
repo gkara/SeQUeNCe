@@ -26,6 +26,24 @@ def pretty_ket_binary(vector):
     return text
 
 
+def toeplitz_hash(bits: list[int], seed: list[int], output_length: int) -> list[int]:
+    """Compress bits with a Toeplitz matrix over binary arithmetic."""
+    if not bits or not 1 <= output_length <= len(bits):
+        raise ValueError("Output length must be between 1 and the input bit length")
+    if any(bit not in (0, 1) for bit in bits + seed):
+        raise ValueError("Toeplitz hashing requires binary input and seed values")
+    if len(seed) != len(bits) + output_length - 1:
+        raise ValueError("Toeplitz seed length must be input length + output length - 1")
+
+    output = []
+    for row in range(output_length):
+        parity = 0
+        for column, bit in enumerate(bits):
+            parity ^= bit & seed[row - column + len(bits) - 1]
+        output.append(parity)
+    return output
+
+
 class MessageType(Enum):
     ACK = "ack"
     BASIS_ANNOUNCEMENT = "basis_announcement"
@@ -37,6 +55,7 @@ class MessageType(Enum):
     PARITY_QUERY = "parity_query"
     PARITY_QUERY_RESPONSE = "parity_query_response"
     CORRECT_BIT = "correct_bit"
+    TOEPLITZ_SEED = "toeplitz_seed"
 
 class AckMessage(Message):
     def __init__(self, photon_name: str, measurement_result: int):
@@ -95,6 +114,13 @@ class CorrectBitMessage(Message):
         super().__init__(MessageType.CORRECT_BIT, "B")
         self.round_index = round_index
 
+class ToeplitzSeedMessage(Message):
+    def __init__(self, round_indices: list[int], output_length: int, seed: list[int]):
+        super().__init__(MessageType.TOEPLITZ_SEED, "B")
+        self.round_indices = round_indices
+        self.output_length = output_length
+        self.seed = seed
+
 
 class SenderNode(Node):
     def __init__(self, name: str, timeline: Timeline) -> None:
@@ -106,6 +132,7 @@ class SenderNode(Node):
         self.test_bit_errors = {}
         self.mismatched_blocks = None
         self.parity_query_responses = {}
+        self.privacy_amplified_key = None
 
     def receive_message(self, src: str, msg: Message) -> None:
         if isinstance(msg, AckMessage) and msg.msg_type == MessageType.ACK:
@@ -144,6 +171,7 @@ class ReceiverNode(Node):
         self.matching_basis_indices = []
         self.candidate_round_indices = []
         self.corrected_round_indices = []
+        self.privacy_amplified_key = None
 
     def receive_message(self, src: str, msg: Message) -> None:
         if isinstance(msg, BasisAnnouncement) and msg.msg_type == MessageType.BASIS_ANNOUNCEMENT:
@@ -196,6 +224,14 @@ class ReceiverNode(Node):
             self.sifting_results[msg.round_index] ^= 1
             self.corrected_round_indices.append(msg.round_index)
             print(f"B corrected its candidate bit at round {msg.round_index}")
+        elif isinstance(msg, ToeplitzSeedMessage) and msg.msg_type == MessageType.TOEPLITZ_SEED:
+            if set(msg.round_indices) != set(self.candidate_round_indices):
+                raise ValueError("Hash seed announcement does not match B's candidate rounds")
+            candidate_bits = [self.sifting_results[index] for index in msg.round_indices]
+            self.privacy_amplified_key = toeplitz_hash(
+                candidate_bits, msg.seed, msg.output_length
+            )
+            print(f"B independently compressed its candidate bits to {len(self.privacy_amplified_key)} bits")
         else:
             raise ValueError(f"Unexpected message type: {msg.msg_type}")
 
@@ -498,5 +534,32 @@ if node_a.sifted_round_indices:
         second_pass_mismatches = reconcile_parity_pass(shuffled_rounds, 2)
         print(f"Corrected rounds: {node_b.corrected_round_indices}")
         print(f"Blocks still flagged: pass 1={first_pass_mismatches}, pass 2={second_pass_mismatches}\n")
+
+        if second_pass_mismatches:
+            print("Parity mismatches remain; skip privacy amplification until reconciliation continues.\n")
+        elif len(candidate_a_bits) < 2:
+            print("Too few candidate bits remain for this compression demonstration.\n")
+        else:
+            # Use a public random Toeplitz seed to compress both corrected candidate strings.
+            privacy_key_length = len(candidate_a_bits) // 2
+            toeplitz_seed = [
+                int(bit) for bit in node_a.get_generator().integers(
+                    0, 2, size=len(candidate_a_bits) + privacy_key_length - 1
+                )
+            ]
+            node_a.privacy_amplified_key = toeplitz_hash(
+                candidate_a_bits, toeplitz_seed, privacy_key_length
+            )
+            node_a.send_message(
+                node_b.name,
+                ToeplitzSeedMessage(candidate_rounds, privacy_key_length, toeplitz_seed),
+            )
+            timeline.run()
+            if node_b.privacy_amplified_key is None:
+                raise RuntimeError("Bob did not compute the compressed key")
+            print(
+                f"Toeplitz compression reduced {len(candidate_a_bits)} candidate bits "
+                f"to {len(node_a.privacy_amplified_key)} bits for each side.\n"
+            )
 else:
     print("No sifted rounds are available for an error-rate sample.\n")
