@@ -429,62 +429,74 @@ if node_a.sifted_round_indices:
 
         # Alice announces each block's parity, not its individual bits.
         parity_block_size = 4
-        a_block_parities = []
-        for start in range(0, len(candidate_rounds), parity_block_size):
-            parity = 0
-            for bit in candidate_a_bits[start:start + parity_block_size]:
-                parity ^= bit
-            a_block_parities.append(parity)
-
-        node_a.mismatched_blocks = None
-        node_a.send_message(
-            node_b.name,
-            ParityAnnouncement(candidate_rounds, parity_block_size, a_block_parities),
-        )
-        timeline.run()
-        if node_a.mismatched_blocks is None:
-            raise RuntimeError("The block-parity response was not received")
-        print(f"Parity check flagged {len(node_a.mismatched_blocks)} blocks.")
-
-        # For each flagged block, compare left-half parities until one differing bit is located.
         a_bits_by_round = dict(zip(candidate_rounds, candidate_a_bits))
-        query_id = 0
+        query_counter = [0]
         node_b.corrected_round_indices.clear()
-        for block_index in node_a.mismatched_blocks:
-            start = block_index * parity_block_size
-            active_rounds = candidate_rounds[start:start + parity_block_size]
-            while len(active_rounds) > 1:
-                midpoint = len(active_rounds) // 2
-                left_half = active_rounds[:midpoint]
-                a_left_parity = 0
-                for round_index in left_half:
-                    a_left_parity ^= a_bits_by_round[round_index]
 
-                query_id += 1
-                node_a.send_message(node_b.name, ParityQuery(query_id, left_half))
-                timeline.run()
-                if query_id not in node_a.parity_query_responses:
-                    raise RuntimeError(f"Parity response {query_id} was not received")
-                b_left_parity = node_a.parity_query_responses.pop(query_id)
-                active_rounds = left_half if a_left_parity != b_left_parity else active_rounds[midpoint:]
+        def reconcile_parity_pass(round_order: list[int], pass_number: int) -> list[int]:
+            a_block_parities = []
+            for start in range(0, len(round_order), parity_block_size):
+                parity = 0
+                for round_index in round_order[start:start + parity_block_size]:
+                    parity ^= a_bits_by_round[round_index]
+                a_block_parities.append(parity)
 
-            if not active_rounds:
-                raise RuntimeError(f"Could not locate an error in block {block_index}")
-            error_round = active_rounds[0]
-            print(f"A located a differing bit at round {error_round} in block {block_index}.")
-            node_a.send_message(node_b.name, CorrectBitMessage(error_round))
+            node_a.mismatched_blocks = None
+            node_a.send_message(
+                node_b.name,
+                ParityAnnouncement(round_order, parity_block_size, a_block_parities),
+            )
             timeline.run()
+            if node_a.mismatched_blocks is None:
+                raise RuntimeError(f"Parity response for pass {pass_number} was not received")
+            mismatched_blocks = node_a.mismatched_blocks
+            print(f"Pass {pass_number}: parity check flagged blocks {mismatched_blocks}")
 
-        # Recheck the same parities to see whether the corrections reconciled these blocks.
-        node_a.mismatched_blocks = None
-        node_a.send_message(
-            node_b.name,
-            ParityAnnouncement(candidate_rounds, parity_block_size, a_block_parities),
-        )
-        timeline.run()
-        if node_a.mismatched_blocks is None:
-            raise RuntimeError("The post-correction parity response was not received")
+            # Compare left-half parities until each flagged block's differing bit is located.
+            for block_index in mismatched_blocks:
+                start = block_index * parity_block_size
+                active_rounds = round_order[start:start + parity_block_size]
+                while len(active_rounds) > 1:
+                    midpoint = len(active_rounds) // 2
+                    left_half = active_rounds[:midpoint]
+                    a_left_parity = 0
+                    for round_index in left_half:
+                        a_left_parity ^= a_bits_by_round[round_index]
+
+                    query_counter[0] += 1
+                    query_id = query_counter[0]
+                    node_a.send_message(node_b.name, ParityQuery(query_id, left_half))
+                    timeline.run()
+                    if query_id not in node_a.parity_query_responses:
+                        raise RuntimeError(f"Parity response {query_id} was not received")
+                    b_left_parity = node_a.parity_query_responses.pop(query_id)
+                    active_rounds = left_half if a_left_parity != b_left_parity else active_rounds[midpoint:]
+
+                if not active_rounds:
+                    raise RuntimeError(f"Could not locate an error in block {block_index}")
+                error_round = active_rounds[0]
+                print(f"A located a differing bit at round {error_round} in block {block_index}.")
+                node_a.send_message(node_b.name, CorrectBitMessage(error_round))
+                timeline.run()
+
+            # Recheck the same boundaries after correcting the located bits.
+            node_a.mismatched_blocks = None
+            node_a.send_message(
+                node_b.name,
+                ParityAnnouncement(round_order, parity_block_size, a_block_parities),
+            )
+            timeline.run()
+            if node_a.mismatched_blocks is None:
+                raise RuntimeError(f"Post-correction parity response for pass {pass_number} was not received")
+            return node_a.mismatched_blocks
+
+        first_pass_mismatches = reconcile_parity_pass(candidate_rounds, 1)
+        # A fresh permutation changes block boundaries and can expose some even-error blocks.
+        shuffled_rounds = [
+            int(index) for index in node_a.get_generator().permutation(candidate_rounds)
+        ]
+        second_pass_mismatches = reconcile_parity_pass(shuffled_rounds, 2)
         print(f"Corrected rounds: {node_b.corrected_round_indices}")
-        print(f"Blocks still flagged after correction: {node_a.mismatched_blocks}\n")
+        print(f"Blocks still flagged: pass 1={first_pass_mismatches}, pass 2={second_pass_mismatches}\n")
 else:
     print("No sifted rounds are available for an error-rate sample.\n")
