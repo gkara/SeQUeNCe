@@ -1,5 +1,8 @@
 """Move a BSA from the midpoint of a 20 km link to Alice in 1 km steps.
 
+The sweep coordinate d is the Bob-to-BSA distance, from 10 km to 20 km.
+At d=20 km, the Alice-to-BSA arm is zero and the same timed MIM model is used.
+
 Run from the repository root with ``python -m experiments.Experiment2``.
 Press Enter at a prompt to use its default value. The CSV records simulated
 seconds from reservation start to delivery of the requested number of pairs.
@@ -158,12 +161,15 @@ def main() -> None:
     output_name = input("Output CSV path [experiment2_results.csv]: ").strip()
     output_path = Path(output_name or "experiment2_results.csv")
 
-    # Sweep Alice's distance from 10 km to 0 km, including both endpoints.
-    # Each iteration builds a fresh network with one memory per router.
+    # Sweep d (Bob-to-BSA distance) from L/2 to L in 1 km steps. The
+    # Alice-to-BSA distance is L-d, reaching zero at the Alice endpoint.
+    # This endpoint still uses the timed, lossy MIM simulation above.
     results = []
-    for alice_km in range(10, -1, -1):
-        bob_km = 20 - alice_km
-        seconds = run_experiment(alice_km * 1000, pairs, max_seconds, seed)
+    for bob_distance_m in range(LINK_LENGTH_M // 2, LINK_LENGTH_M + 1, 1000):
+        alice_distance_m = LINK_LENGTH_M - bob_distance_m
+        alice_km = alice_distance_m // 1000
+        bob_km = bob_distance_m // 1000
+        seconds = run_experiment(alice_distance_m, pairs, max_seconds, seed)
         results.append((alice_km, bob_km, pairs, seconds))
         print(
             f"Alice-BSA={alice_km:2d} km  Bob-BSA={bob_km:2d} km  "
@@ -181,3 +187,9 @@ def main() -> None:
 
 if __name__ == "__main__":
     main()
+
+
+
+
+
+Total link length ($L$): $20\text{ km}$45.Swept parameter ($d$): The paper defines $d \in \{10, 11, 12, \dots, 20\}\text{ km}$ as the distance from Node B to the BSA2more_horiz.Distance from Node A: $L - d$16. As $d$ increases from $10\text{ km}$ to $20\text{ km}$, the BSA moves away from Node B and toward Node A—until at $d = 20\text{ km}$, the BSA is colocated with Node A ($0\text{ km}$ away), turning the link into a Memory–Memory (MM) link
