@@ -18,6 +18,8 @@ import csv
 import math
 from pathlib import Path
 
+import matplotlib.pyplot as plt
+
 # Reuse Experiment 1's hardware parameters, pair counter, and input helper
 # so the two experiments use the same physical assumptions.
 from experiments.Experiment1 import (
@@ -150,6 +152,24 @@ def _run_experiment(alice_distance_m: int, target_pairs: int,
     return (alice.completion_time - START_TIME) / SECOND
 
 
+def save_results_plot(results: list[tuple[int, int, int, float]], target_pairs: int,
+                      output_path: Path) -> Path:
+    bob_distances_km = [bob_km for _, bob_km, _, _ in results]
+    generation_times = [seconds for _, _, _, seconds in results]
+    plot_path = output_path.with_suffix(".png")
+
+    figure, axis = plt.subplots()
+    axis.plot(bob_distances_km, generation_times, marker="o")
+    axis.set_xticks(bob_distances_km)
+    axis.set_xlabel("Distance from node B [km]")
+    axis.set_ylabel(f"Time to {target_pairs} Bell pairs [seconds]")
+    axis.grid(True, alpha=0.3)
+    figure.tight_layout()
+    figure.savefig(plot_path)
+    plt.close(figure)
+    return plot_path
+
+
 def main() -> None:
     # Ask once for settings shared by all BSA positions; Enter uses defaults.
     pairs = prompt_number("Bell pairs per run", 1000, int, lambda n: n > 0, "Enter a positive integer.")
@@ -183,6 +203,8 @@ def main() -> None:
         writer.writerow(("alice_bsa_km", "bob_bsa_km", "bell_pairs", "generation_time_seconds"))
         writer.writerows(results)
     print(f"Results written to {output_path}")
+    plot_path = save_results_plot(results, pairs, output_path)
+    print(f"Plot written to {plot_path}")
 
 
 if __name__ == "__main__":
