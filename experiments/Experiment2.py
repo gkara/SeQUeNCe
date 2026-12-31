@@ -187,9 +187,3 @@ def main() -> None:
 
 if __name__ == "__main__":
     main()
-
-
-
-
-
-Total link length ($L$): $20\text{ km}$45.Swept parameter ($d$): The paper defines $d \in \{10, 11, 12, \dots, 20\}\text{ km}$ as the distance from Node B to the BSA2more_horiz.Distance from Node A: $L - d$16. As $d$ increases from $10\text{ km}$ to $20\text{ km}$, the BSA moves away from Node B and toward Node A—until at $d = 20\text{ km}$, the BSA is colocated with Node A ($0\text{ km}$ away), turning the link into a Memory–Memory (MM) link
