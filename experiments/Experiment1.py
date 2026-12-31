@@ -18,6 +18,8 @@ import csv
 import math
 from pathlib import Path
 
+import matplotlib.pyplot as plt
+
 from sequence.app.request_app import RequestApp
 from sequence.constants import (
     BARRET_KOK,
@@ -162,6 +164,24 @@ def prompt_number(label, default, number_type, is_valid, requirement):
         print(f"Invalid value. {requirement}")
 
 
+def save_results_plot(results: list[tuple[int, int, float]], target_pairs: int,
+                      output_path: Path) -> Path:
+    memory_counts = [memory_count for memory_count, _, _ in results]
+    generation_times = [seconds for _, _, seconds in results]
+    plot_path = output_path.with_suffix(".png")
+
+    figure, axis = plt.subplots()
+    axis.plot(memory_counts, generation_times, marker="o")
+    axis.set_xticks(memory_counts)
+    axis.set_xlabel("Number of memories per node")
+    axis.set_ylabel(f"Time to {target_pairs} Bell pairs [seconds]")
+    axis.grid(True, alpha=0.3)
+    figure.tight_layout()
+    figure.savefig(plot_path)
+    plt.close(figure)
+    return plot_path
+
+
 def main() -> None:
     # Collect the adjustable settings once, before running the five cases.
     pairs = prompt_number("Bell pairs per run", 1000, int, lambda n: n > 0, "Enter a positive integer.")
@@ -186,6 +206,8 @@ def main() -> None:
         writer.writerow(("memory_count_per_node", "bell_pairs", "generation_time_seconds"))
         writer.writerows(results)
     print(f"Results written to {output_path}")
+    plot_path = save_results_plot(results, pairs, output_path)
+    print(f"Plot written to {plot_path}")
 
 
 if __name__ == "__main__":
