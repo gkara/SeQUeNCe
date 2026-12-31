@@ -40,8 +40,8 @@ from sequence.topology.router_net_topo import RouterNetTopo
 ELEMENTARY_LINK_LENGTH_M = 20_000
 END_TO_END_LENGTH_M = 2 * ELEMENTARY_LINK_LENGTH_M
 REPETITION_RATE_HZ = 1e9
-DEFAULT_GATE_FIDELITY = 0.99
-DEFAULT_MEASUREMENT_FIDELITY = 0.99
+DEFAULT_GATE_ERROR_PROBABILITY = 0.01
+DEFAULT_MEASUREMENT_ERROR_PROBABILITY = 0.01
 DEFAULT_MEMORY_COHERENCE_TIME_S = 0.1
 MIN_REQUEST_FIDELITY = 0.1
 
@@ -71,21 +71,29 @@ class FidelityRequestApp(RequestApp):
 
 
 def run_experiment(target_pairs: int = 100, max_seconds: float = 100,
-                   gate_fidelity: float = DEFAULT_GATE_FIDELITY,
-                   measurement_fidelity: float = DEFAULT_MEASUREMENT_FIDELITY,
+                   gate_error_probability: float = DEFAULT_GATE_ERROR_PROBABILITY,
+                   measurement_error_probability: float = DEFAULT_MEASUREMENT_ERROR_PROBABILITY,
                    memory_coherence_time_s: float = DEFAULT_MEMORY_COHERENCE_TIME_S,
                    seed: int = 0) -> list[float]:
-    """Run one repeater simulation and return delivered-pair fidelities."""
+    """Run one repeater simulation using gate and measurement error probabilities."""
     if target_pairs < 1:
         raise ValueError("target_pairs must be a positive integer")
     if not math.isfinite(max_seconds) or max_seconds <= 0:
         raise ValueError("max_seconds must be a positive finite number")
-    if not 0 <= gate_fidelity <= 1 or not 0 <= measurement_fidelity <= 1:
-        raise ValueError("Gate and measurement fidelities must be between 0 and 1")
+    if (
+        not math.isfinite(gate_error_probability)
+        or not 0 <= gate_error_probability <= 1
+        or not math.isfinite(measurement_error_probability)
+        or not 0 <= measurement_error_probability <= 1
+    ):
+        raise ValueError("Gate and measurement error probabilities must be between 0 and 1")
     if not math.isfinite(memory_coherence_time_s) or memory_coherence_time_s <= 0:
         raise ValueError("memory_coherence_time_s must be a positive finite number")
     if seed < 0:
         raise ValueError("seed must be non-negative")
+
+    gate_fidelity = 1 - gate_error_probability
+    measurement_fidelity = 1 - measurement_error_probability
 
     # These selections are class-wide in SeQUeNCe. Use the BDS implementations
     # for all three protocol stages, then restore the caller's settings.
@@ -228,15 +236,15 @@ def main() -> None:
         lambda value: math.isfinite(value) and value > 0,
         "Enter a positive finite number.",
     )
-    gate_fidelity = prompt_number(
-        "Repeater CNOT gate fidelity", DEFAULT_GATE_FIDELITY, float,
+    gate_error_probability = prompt_number(
+        "Repeater CNOT gate error probability p_g", DEFAULT_GATE_ERROR_PROBABILITY, float,
         lambda value: math.isfinite(value) and 0 <= value <= 1,
-        "Enter a number from 0 to 1.",
+        "Enter a finite number from 0 to 1.",
     )
-    measurement_fidelity = prompt_number(
-        "Repeater measurement fidelity", DEFAULT_MEASUREMENT_FIDELITY, float,
+    measurement_error_probability = prompt_number(
+        "Repeater measurement error probability p_m", DEFAULT_MEASUREMENT_ERROR_PROBABILITY, float,
         lambda value: math.isfinite(value) and 0 <= value <= 1,
-        "Enter a number from 0 to 1.",
+        "Enter a finite number from 0 to 1.",
     )
     coherence_time = prompt_number(
         "Quantum memory coherence time (seconds)",
@@ -255,8 +263,8 @@ def main() -> None:
     fidelities = run_experiment(
         target_pairs=pairs,
         max_seconds=max_seconds,
-        gate_fidelity=gate_fidelity,
-        measurement_fidelity=measurement_fidelity,
+        gate_error_probability=gate_error_probability,
+        measurement_error_probability=measurement_error_probability,
         memory_coherence_time_s=coherence_time,
         seed=seed,
     )
@@ -273,16 +281,16 @@ def main() -> None:
         writer.writerow((
             "pair_index",
             "fidelity",
-            "repeater_gate_fidelity",
-            "repeater_measurement_fidelity",
+            "gate_error_probability_pg",
+            "measurement_error_probability_pm",
             "memory_coherence_time_seconds",
         ))
         for pair_index, fidelity in enumerate(fidelities, start=1):
             writer.writerow((
                 pair_index,
                 fidelity,
-                gate_fidelity,
-                measurement_fidelity,
+                gate_error_probability,
+                measurement_error_probability,
                 coherence_time,
             ))
     print(f"Results written to {output_path}")
